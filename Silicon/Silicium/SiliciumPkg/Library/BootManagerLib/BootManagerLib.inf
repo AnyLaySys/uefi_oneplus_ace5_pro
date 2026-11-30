@@ -23,7 +23,6 @@
   SiliciumPkg/SiliciumPkg.dec
 
 [LibraryClasses]
-  DebugLib
   AcpiTableUpdateLib
   DeviceBootManagerLib
   UefiBootServicesTableLib

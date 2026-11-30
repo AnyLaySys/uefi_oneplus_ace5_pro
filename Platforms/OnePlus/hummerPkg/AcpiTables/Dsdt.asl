@@ -22,6 +22,31 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 2)
         Device (CPU6) { Name (_HID, "ACPI0007") Name (_UID, 6) }
         Device (CPU7) { Name (_HID, "ACPI0007") Name (_UID, 7) }
 
+        Device (SMM0)
+        {
+            Name (_HID, "HMRI8750")
+            Name (_UID, 0)
+            Name (_CCA, 0)
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x15000000, 0x00100000)
+            })
+        }
+
+        Device (MSS0)
+        {
+            Name (_HID, "HMRM8750")
+            Name (_UID, 0)
+            Name (_CCA, 1)
+        }
+
+        Device (WWAN)
+        {
+            Name (_HID, "HMRW8750")
+            Name (_UID, 0)
+            Name (_CCA, 1)
+        }
+
         Device (CAM0)
         {
             Name (_HID, "HMRC0906")
@@ -123,6 +148,27 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 2)
                 Memory32Fixed (ReadWrite, 0x00A14000, 0x00004000)
             })
             Method (QVOT, 1, NotSerialized) { Return (\_SB.VOTE (Arg0, One)) }
+        }
+
+        Device (ALS0) { Name (_HID, "HMRS0001") Name (_UID, 0) Name (_CCA, 0) }
+        Device (SEN0) { Name (_HID, "HMRS0002") Name (_UID, 0) Name (_CCA, 0) }
+        Device (HALL) { Name (_HID, "HMRS0003") Name (_UID, 0) Name (_CCA, 0) }
+
+        Device (NPU0)
+        {
+            Name (_HID, "HMRN8750")
+            Name (_UID, 0)
+            Name (_CCA, 0)
+            Name (NRDY, 0)
+            Name (NERR, 0xFFFFFFFF)
+            Method (QSTA, 0, NotSerialized) { Return (NRDY) }
+            Method (QERR, 0, NotSerialized) { Return (NERR) }
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x81D00000, 0x00200000)
+                Memory32Fixed (ReadWrite, 0x01F43000, 0x00001000)
+                Memory32Fixed (ReadWrite, 0x00406000, 0x00001000)
+            })
         }
 
         Device (SPK0)
@@ -329,6 +375,7 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 2)
                 GPU_IRQ (706)
                 GPU_IRQ (710)
                 GPU_IRQ (711)
+                GPU_IRQ (115)
             })
             Method (_STA, 0, NotSerialized)
             {

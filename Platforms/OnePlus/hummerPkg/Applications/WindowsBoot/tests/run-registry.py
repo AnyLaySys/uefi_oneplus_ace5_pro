@@ -180,12 +180,14 @@ class Hive:
         return header + bins
 
 
-def fixture(kind='lh', unicode=False, audio=None, gpu=None, padding=0, many=0, default=True):
+def fixture(kind='lh', unicode=False, audio=None, gpu=None, padding=0, many=0, default=True, npu=None):
     hive = Hive(kind, unicode)
     audio = audio if audio is not None else r'\SystemRoot\System32\DriverStore\FileRepository\sia9177.inf_arm64_new\sia9177.sys'
     gpu = gpu if gpu is not None else r'\SystemRoot\System32\DriverStore\FileRepository\qcom_gpu.inf_arm64_new\qcom_gpu.sys'
     services = [hive.key(name, values=[('ImagePath', 2, (path + '\0').encode('utf-16le'), False)])
                 for name, path in [('sia9177', audio), ('qcom_gpu', gpu)]]
+    if npu is not None:
+        services.append(hive.key('qcom_npu', values=[('ImagePath', 2, (npu + '\0').encode('utf-16le'), False)]))
     services += [hive.key(f'unrelated{i}') for i in range(many)]
     control2 = hive.key('ControlSet002', [hive.key('Services', services)])
     old = hive.key('ControlSet001', [hive.key('Services', [hive.key('sia9177', values=[
@@ -226,7 +228,8 @@ def write_case(work, data, logs=()):
     for name, content in logs:
         (config / name).write_bytes(content)
     for name, files in [('sia9177.inf_arm64_new', ['ADSP/adsp.mdt', 'ADSP/adsp_dtb.mdt']),
-                        ('qcom_gpu.inf_arm64_new', ['gen80000_zap.mbn']), ('old', ['ADSP/adsp.mdt', 'ADSP/adsp_dtb.mdt'])]:
+                        ('qcom_gpu.inf_arm64_new', ['gen80000_zap.mbn']),
+                        ('qcom_npu.inf_arm64_new', ['CDSP/cdsp.mdt', 'CDSP/cdsp_dtb.mdt']), ('old', ['ADSP/adsp.mdt', 'ADSP/adsp_dtb.mdt'])]:
         directory = work / 'Windows/System32/DriverStore/FileRepository' / name
         for filename in files:
             target = directory / filename
@@ -263,6 +266,15 @@ def main():
                 write_case(work, data)
                 output = run(binary, work)
                 assert 'status=0 ' in output and 'arm64_new' in output and '/old' not in output, output
+        npu_path = r'\SystemRoot\System32\DriverStore\FileRepository\qcom_npu.inf_arm64_new\qcom_npu.sys'
+        data, _ = fixture(npu=npu_path)
+        write_case(work, data)
+        assert 'npu=/Windows/System32/DriverStore/FileRepository/qcom_npu.inf_arm64_new' in run(binary, work)
+        (work / 'Windows/System32/DriverStore/FileRepository/qcom_npu.inf_arm64_new/CDSP/cdsp_dtb.mdt').unlink()
+        assert 'npu=' not in run(binary, work)
+        data, _ = fixture(npu=r'\SystemRoot\System32\..\evil\qcom_npu.sys')
+        write_case(work, data)
+        assert 'npu=' not in run(binary, work)
         for prefix in ['%SystemRoot%\\', '%windir%\\', 'System32\\', '\\Windows\\', 'C:\\Windows\\',
                        '\\??\\D:\\Windows\\', '\\\\?\\D:\\Windows\\', '"\\SystemRoot\\']:
             tail = r'System32\DriverStore\FileRepository\sia9177.inf_arm64_new\sia9177.sys'
@@ -280,6 +292,7 @@ def main():
         write_case(work, data)
         output = run(binary, work)
         assert 'audio=' in output and int(re.search(r'bytes=(\d+)', output)[1]) < 65536, output
+        assert int(re.search(r'reads=(\d+)', output)[1]) < 20, output
         # Allocation failures must release every file handle and allocation.
         allocation_count = int(re.search(r'allocations=(\d+)', output)[1])
         for failure in range(1, allocation_count + 1):

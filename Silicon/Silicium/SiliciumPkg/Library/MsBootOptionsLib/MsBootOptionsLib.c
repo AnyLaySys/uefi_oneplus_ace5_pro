@@ -3,252 +3,116 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
-#include <Library/DebugLib.h>
+#include <Library/BaseLib.h>
 #include <Library/DevicePathLib.h>
-#include <Library/DxeServicesLib.h>
 #include <Library/UefiBootManagerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/PlatformBootOptionsLib.h>
 #include <Library/MemoryAllocationLib.h>
-#include <Library/UefiLib.h>
 #include <Library/PcdLib.h>
-
-#include <Protocol/FirmwareVolume2.h>
+#include <Library/UefiLib.h>
 #include <Protocol/LoadedImage.h>
 #include <BootOptions.h>
 
 STATIC EFI_GUID mGeneralBootGuid = HUMMER_GENERAL_BOOT_FILE_GUID;
 
-EFI_STATUS
-BuildFwLoadOption (
-  IN OUT EFI_BOOT_MANAGER_LOAD_OPTION *BootOption,
-  IN     EFI_GUID                     *FwFile,
-  IN     CHAR8                        *Parameter)
+STATIC EFI_STATUS
+CreateFvBootOption (
+  IN EFI_GUID *FileGuid,
+  IN CHAR16 *Description,
+  OUT EFI_BOOT_MANAGER_LOAD_OPTION *BootOption,
+  IN UINT32 Attributes,
+  IN UINT8 *OptionalData,
+  IN UINT32 OptionalDataSize)
 {
-  EFI_STATUS                         Status               = EFI_SUCCESS;
-  EFI_DEVICE_PATH_PROTOCOL          *DevicePath           = NULL;
-  EFI_LOADED_IMAGE_PROTOCOL         *mLoadedImageProtocol = NULL;
-  MEDIA_FW_VOL_FILEPATH_DEVICE_PATH  FileNode             = {0};
-  CHAR16                            *Description          = NULL;
-  UINTN                              DescriptionLength    = 0;
+  EFI_LOADED_IMAGE_PROTOCOL *LoadedImage;
+  MEDIA_FW_VOL_FILEPATH_DEVICE_PATH FileNode;
+  EFI_DEVICE_PATH_PROTOCOL *Path;
+  EFI_STATUS Status;
 
-  // Get Defined Application Name from FV
-  Status = GetSectionFromFv (FwFile, EFI_SECTION_USER_INTERFACE, 0, (VOID *)&Description, &DescriptionLength);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "%a: Failed to Get Application Name of %a! Status = %r\n", __FUNCTION__, FwFile, Status));
-    return Status;
-  }
-
-  // Init FW Volume Device Path Node
-  EfiInitializeFwVolDevicepathNode (&FileNode, FwFile);
-
-  // Locate Loaded Image Protocol Handle
-  Status = gBS->HandleProtocol (gImageHandle, &gEfiLoadedImageProtocolGuid, (VOID *)&mLoadedImageProtocol);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "%a: Failed to Locate Loaded Image Protocol Handle! Status = %r\n", __FUNCTION__, Status));
-    return Status;
-  }
-
-  // Get Device Path
-  DevicePath = AppendDevicePathNode (DevicePathFromHandle (mLoadedImageProtocol->DeviceHandle), (EFI_DEVICE_PATH_PROTOCOL *)&FileNode);
-  if (DevicePath == NULL) {
-    return EFI_NOT_FOUND;
-  }
-
-  // Init Boot Load Option
-  Status = EfiBootManagerInitializeLoadOption (BootOption, LoadOptionNumberUnassigned, LoadOptionTypeBoot, LOAD_OPTION_CATEGORY_APP | LOAD_OPTION_ACTIVE, Description, DevicePath, (UINT8 *)Parameter, (Parameter != NULL) ? (UINT32)AsciiStrSize (Parameter) : 0);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "%a: Failed to Initialize Boot Load Option! Status = %r\n", __FUNCTION__, Status));
-
-    // Free Buffer
-    FreePool (DevicePath);
-
-    return Status;
-  }
-
-  // Free Buffers
-  FreePool (DevicePath);
-  FreePool (Description);
-
-  return EFI_SUCCESS;
+  Status = gBS->HandleProtocol (gImageHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&LoadedImage);
+  if (EFI_ERROR (Status)) { return Status; }
+  EfiInitializeFwVolDevicepathNode (&FileNode, FileGuid);
+  Path = AppendDevicePathNode (DevicePathFromHandle (LoadedImage->DeviceHandle), (EFI_DEVICE_PATH_PROTOCOL *)&FileNode);
+  if (Path == NULL) { return EFI_OUT_OF_RESOURCES; }
+  Status = EfiBootManagerInitializeLoadOption (
+    BootOption, LoadOptionNumberUnassigned, LoadOptionTypeBoot, Attributes,
+    Description, Path, OptionalData, OptionalDataSize);
+  FreePool (Path);
+  return Status;
 }
 
-EFI_STATUS
-EFIAPI
+EFI_STATUS EFIAPI
 MsBootOptionsLibGetDefaultBootApp (
   IN OUT EFI_BOOT_MANAGER_LOAD_OPTION *LoadOption,
-  IN     CHAR8                        *Parameter)
+  IN CHAR8 *Parameter)
 {
-  return EFI_UNSUPPORTED;
+  return CreateFvBootOption (
+    FixedPcdGetPtr (PcdMassStorageFile), L"Mass Storage", LoadOption,
+    LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP,
+    (UINT8 *)Parameter, Parameter == NULL ? 0 : (UINT32)AsciiStrSize (Parameter));
 }
 
-EFI_STATUS
-EFIAPI
+EFI_STATUS EFIAPI
 MsBootOptionsLibGetBootManagerMenu (
   IN OUT EFI_BOOT_MANAGER_LOAD_OPTION *LoadOption,
-  IN     CHAR8                        *Parameter)
+  IN CHAR8 *Parameter)
 {
-  // Return Boot Manager Load Option
-  return BuildFwLoadOption (LoadOption, PcdGetPtr (PcdBootManagerMenuFile), Parameter);
+  return CreateFvBootOption (
+    PcdGetPtr (PcdBootManagerMenuFile), L"Boot Menu", LoadOption,
+    LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP,
+    (UINT8 *)Parameter, Parameter == NULL ? 0 : (UINT32)AsciiStrSize (Parameter));
 }
 
-EFI_STATUS
-CreateFvBootOption (
-  IN     EFI_GUID                     *FileGuid,
-  IN     CHAR16                       *Description,
-  IN OUT EFI_BOOT_MANAGER_LOAD_OPTION *BootOption,
-  IN     UINT32                        Attributes,
-  IN     UINT8                        *OptionalData,
-  IN     UINT32                        OptionalDataSize OPTIONAL)
-{
-  EFI_STATUS                         Status               = EFI_SUCCESS;
-  EFI_DEVICE_PATH_PROTOCOL          *DevicePath           = NULL;
-  EFI_LOADED_IMAGE_PROTOCOL         *mLoadedImageProtocol = NULL;
-  EFI_FIRMWARE_VOLUME2_PROTOCOL     *mFv2Protocol         = NULL;
-  VOID                              *Buffer               = NULL;
-  MEDIA_FW_VOL_FILEPATH_DEVICE_PATH  FileNode             = {0};
-  UINTN                              Size                 = 0;
-  UINT32                             AuthenticationStatus = 0;
-
-  // Check Parameters
-  if ((BootOption == NULL) || (FileGuid == NULL) || (Description == NULL)) {
-    return EFI_INVALID_PARAMETER;
-  }
-
-  // Init FW Volume Device Path Node
-  EfiInitializeFwVolDevicepathNode (&FileNode, FileGuid);
-
-  // Locate Loaded Image Handle Protocol
-  Status = gBS->HandleProtocol (gImageHandle, &gEfiLoadedImageProtocolGuid, (VOID *)&mLoadedImageProtocol);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "%a: Failed to Locate Loaded Image Protocol! Status = %r\n", __FUNCTION__, Status));
-    return Status;
-  }
-
-  // Locate FV2 Handle Protocol
-  Status = gBS->HandleProtocol (mLoadedImageProtocol->DeviceHandle, &gEfiFirmwareVolume2ProtocolGuid, (VOID *)&mFv2Protocol);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "%a: Failed to Locate FV2 Protocol! Status = %r\n", __FUNCTION__, Status));
-    return Status;
-  }
-
-  // Read EFI Application Section
-  Status = mFv2Protocol->ReadSection (mFv2Protocol, FileGuid, EFI_SECTION_PE32, 0, &Buffer, &Size, &AuthenticationStatus);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "%a: Failed to Read EFI Application Section from %a! Status = %r\n", __FUNCTION__, FileGuid, Status));
-    return Status;
-  }
-
-  // Get Device Path
-  DevicePath = AppendDevicePathNode (DevicePathFromHandle (mLoadedImageProtocol->DeviceHandle), (EFI_DEVICE_PATH_PROTOCOL *)&FileNode);
-  if (DevicePath == NULL) {
-    DEBUG ((EFI_D_ERROR, "%a: Failed to get Device Path of EFI Application! Status = %r\n", __FUNCTION__, Status));
-
-    // Free Buffer
-    FreePool (Buffer);
-
-    return EFI_OUT_OF_RESOURCES;
-  }
-
-  // Init Boot Option
-  Status = EfiBootManagerInitializeLoadOption (BootOption, LoadOptionNumberUnassigned, LoadOptionTypeBoot, Attributes, Description, DevicePath, OptionalData, OptionalDataSize);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "%a: Failed to Init Boot Option for %a! Status = %r\n", __FUNCTION__, FileGuid, Status));
-
-    // Free Buffers
-    FreePool (Buffer);
-    FreePool (DevicePath);
-
-    return Status;
-  }
-
-  // Free Buffers
-  FreePool (Buffer);
-  FreePool (DevicePath);
-
-  return EFI_SUCCESS;
-}
-
-STATIC
-VOID
+STATIC VOID
 RegisterFvBootOption (
   IN EFI_GUID *FileGuid,
-  IN CHAR16   *Description,
-  IN UINT32    Attributes,
-  IN UINT8    *OptionalData, 
-  IN UINT32    OptionalDataSize)
+  IN CHAR16 *Description,
+  IN UINT32 Attributes,
+  IN UINT8 *OptionalData,
+  IN UINT32 OptionalDataSize)
 {
-  EFI_STATUS                    Status;
-  EFI_BOOT_MANAGER_LOAD_OPTION *BootOptions;
-  EFI_BOOT_MANAGER_LOAD_OPTION  NewOption;
-  UINTN                         OptionIndex;
-  UINTN                         BootOptionCount = 0;
+  EFI_BOOT_MANAGER_LOAD_OPTION *Options;
+  EFI_BOOT_MANAGER_LOAD_OPTION Option;
+  UINTN Count;
+  UINTN Index;
 
-  // Create a New FV Boot Option
-  Status = CreateFvBootOption (FileGuid, Description, &NewOption, Attributes, OptionalData, OptionalDataSize);
-  if (EFI_ERROR (Status)) {
-    DEBUG ((EFI_D_ERROR, "%a: Failed to Create a New FV Boot Option! Status = %r\n", __FUNCTION__, Status));
-    return;
+  if (EFI_ERROR (CreateFvBootOption (FileGuid, Description, &Option, Attributes, OptionalData, OptionalDataSize))) { return; }
+  Options = EfiBootManagerGetLoadOptions (&Count, LoadOptionTypeBoot);
+  Index = EfiBootManagerFindLoadOption (&Option, Options, Count);
+  if (Index == (UINTN)-1) {
+    Option.Attributes ^= LOAD_OPTION_ACTIVE;
+    Index = EfiBootManagerFindLoadOption (&Option, Options, Count);
+    Option.Attributes ^= LOAD_OPTION_ACTIVE;
   }
-
-  // Get Boot Load Options
-  BootOptions = EfiBootManagerGetLoadOptions (&BootOptionCount, LoadOptionTypeBoot);
-
-  // Find Boot Load Option
-  OptionIndex = EfiBootManagerFindLoadOption (&NewOption, BootOptions, BootOptionCount);
-
-  // Check Boot Option Index
-  if (OptionIndex == -1) {
-    // Update Boot Attribute
-    NewOption.Attributes ^= LOAD_OPTION_ACTIVE;
-
-    // Get new Boot Option Index
-    OptionIndex = EfiBootManagerFindLoadOption (&NewOption, BootOptions, BootOptionCount);
-
-    // Update Boot Attribute
-    NewOption.Attributes ^= LOAD_OPTION_ACTIVE;
+  if (Index == (UINTN)-1) {
+    EfiBootManagerAddLoadOptionVariable (&Option, (UINTN)-1);
   }
-
-  // Check Boot Option Index
-  if (OptionIndex == -1) {
-    // Add Boot Load Option Variable
-    Status = EfiBootManagerAddLoadOptionVariable (&NewOption, (UINTN)-1);
-    if (EFI_ERROR (Status)) {
-      DEBUG ((EFI_D_ERROR, "%a: Failed to Add New Boot Load Option Variable! Status = %r\n", __FUNCTION__, Status));
-    }
-  }
-
-  // Free Buffers
-  EfiBootManagerFreeLoadOption  (&NewOption);
-  EfiBootManagerFreeLoadOptions (BootOptions, BootOptionCount);
+  EfiBootManagerFreeLoadOption (&Option);
+  EfiBootManagerFreeLoadOptions (Options, Count);
 }
 
-VOID
-EFIAPI
-MsBootOptionsLibRegisterDefaultBootOptions ()
+VOID EFIAPI
+MsBootOptionsLibRegisterDefaultBootOptions (VOID)
 {
-  EFI_PLATFORM_BOOT_OPTION *BootOption;
-  UINT8                     BootOptionCount;
+  EFI_PLATFORM_BOOT_OPTION *Options;
+  UINT8 Count;
 
-  GetPlatformBootOptions (&BootOption, &BootOptionCount);
-
-  // Register Platform Boot Options
-  if (BootOption != NULL) {
-    for (UINT8 i = 0; i < BootOptionCount; i++) {
-      RegisterFvBootOption (BootOption[i].AppGuid, BootOption[i].AppName, BootOption[i].LoadAttribute, NULL, 0);
+  GetPlatformBootOptions (&Options, &Count);
+  if (Options != NULL) {
+    for (UINTN Index = 0; Index < Count; Index++) {
+      RegisterFvBootOption (Options[Index].AppGuid, Options[Index].AppName, Options[Index].LoadAttribute, NULL, 0);
     }
-    FreePool (BootOption);
+    FreePool (Options);
   }
-
-  // Register Default Boot Options
   RegisterFvBootOption (&mGeneralBootGuid, L"General", LOAD_OPTION_ACTIVE | LOAD_OPTION_HIDDEN, NULL, 0);
   RegisterFvBootOption (&gMsBootPolicyFileGuid, L"USB", LOAD_OPTION_ACTIVE, (UINT8 *)"USB", sizeof ("USB"));
   RegisterFvBootOption (FixedPcdGetPtr (PcdUfpLoaderFile), L"FFU", LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP, NULL, 0);
 }
 
-EFI_BOOT_MANAGER_LOAD_OPTION*
-EFIAPI
+EFI_BOOT_MANAGER_LOAD_OPTION * EFIAPI
 MsBootOptionsLibGetDefaultOptions (OUT UINTN *OptionCount)
 {
+  *OptionCount = 0;
   return NULL;
 }

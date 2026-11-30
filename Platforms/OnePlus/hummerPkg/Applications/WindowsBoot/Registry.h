@@ -7,7 +7,7 @@
 EFI_STATUS
 RegistryOpenPackages (
   IN  EFI_FILE_PROTOCOL  *Root,
-  OUT EFI_FILE_PROTOCOL  *Packages[2]
+  OUT EFI_FILE_PROTOCOL  *Packages[3]
   );
 
 #endif

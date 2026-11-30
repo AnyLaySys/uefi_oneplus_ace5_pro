@@ -110,8 +110,9 @@ int main(int argc,char **argv) {
       RegClose(&hive);
     }
   } else {
-    EFI_FILE_PROTOCOL *packages[2];status=RegistryOpenPackages(&root.Protocol,packages);
-    for(UINTN i=0;i<2;i++)if(packages[i]){printf("%s=%s\n",i?"gpu":"audio",((HOST_FILE *)packages[i])->Path+strlen(rootPath));packages[i]->Close(packages[i]);}
+    EFI_FILE_PROTOCOL *packages[3];status=RegistryOpenPackages(&root.Protocol,packages);
+    const char *names[]={"audio","gpu","npu"};
+    for(UINTN i=0;i<3;i++)if(packages[i]){printf("%s=%s\n",names[i],((HOST_FILE *)packages[i])->Path+strlen(rootPath));packages[i]->Close(packages[i]);}
   }
   assert(liveAllocations==0&&handles==0);
   printf("status=%llu allocations=%zu reads=%zu bytes=%zu opens=%zu\n",(unsigned long long)status,allocations,reads,readBytes,opens);

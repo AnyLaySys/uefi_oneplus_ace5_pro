@@ -814,6 +814,13 @@ CoreExitBootServices (
   // Notify other drivers that we are exiting boot services.
   //
   CoreNotifySignalList (&gEfiEventExitBootServicesGuid);
+  {
+    STATIC EFI_GUID QcomScmExit = {
+      0xC1E2200D, 0xEF9D, 0x448B,
+      { 0xB6, 0x46, 0xCD, 0x6E, 0x5D, 0x27, 0x83, 0xE9 }
+    };
+    CoreNotifySignalList (&QcomScmExit);
+  }
 
   //
   // Report that ExitBootServices() has been called

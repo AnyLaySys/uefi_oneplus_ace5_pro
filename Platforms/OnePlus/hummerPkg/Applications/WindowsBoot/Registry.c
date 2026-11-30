@@ -16,6 +16,9 @@ typedef struct {
   UINTN             Size;
   UINT8             Header[REG_HEADER_SIZE];
   UINT8             *Data;
+  UINT8             Cache[1024];
+  UINTN             CacheOffset;
+  BOOLEAN           CacheValid;
   UINT32            Length;
   UINT32            Root;
 } REG_HIVE;
@@ -35,6 +38,24 @@ RegRead (REG_HIVE *Hive, UINTN Offset, UINTN Size, VOID *Data)
   }
   if (Hive->Data != NULL) {
     CopyMem (Data, Hive->Data + Offset, Size);
+    return EFI_SUCCESS;
+  }
+  if (Size <= sizeof (Hive->Cache) - Offset % sizeof (Hive->Cache)) {
+    UINTN Page = Offset - Offset % sizeof (Hive->Cache);
+    if (!Hive->CacheValid || Hive->CacheOffset != Page) {
+      Hive->CacheValid = FALSE;
+      Read = MIN (sizeof (Hive->Cache), Hive->Size - Page);
+      Status = Hive->File->SetPosition (Hive->File, Page);
+      if (!EFI_ERROR (Status)) {
+        UINTN Expected = Read;
+        Status = Hive->File->Read (Hive->File, &Read, Hive->Cache);
+        if (!EFI_ERROR (Status) && Read != Expected) { Status = EFI_COMPROMISED_DATA; }
+      }
+      if (EFI_ERROR (Status)) { return Status; }
+      Hive->CacheOffset = Page;
+      Hive->CacheValid = TRUE;
+    }
+    CopyMem (Data, Hive->Cache + Offset - Page, Size);
     return EFI_SUCCESS;
   }
   Status = Hive->File->SetPosition (Hive->File, Offset);
@@ -476,14 +497,15 @@ RegPackage (REG_HIVE *Hive, UINT32 Services, CONST CHAR8 *Service, CHAR16 *Direc
 }
 
 EFI_STATUS
-RegistryOpenPackages (EFI_FILE_PROTOCOL *Root, EFI_FILE_PROTOCOL *Packages[2])
+RegistryOpenPackages (EFI_FILE_PROTOCOL *Root, EFI_FILE_PROTOCOL *Packages[3])
 {
   STATIC CONST struct {
     CONST CHAR8  *Service;
     CONST CHAR16 *Required[2];
   } Drivers[] = {
     { "sia9177", { L"ADSP\\adsp.mdt", L"ADSP\\adsp_dtb.mdt" } },
-    { "qcom_gpu", { L"gen80000_zap.mbn", NULL } }
+    { "qcom_gpu", { L"gen80000_zap.mbn", NULL } },
+    { "qcom_npu", { L"CDSP\\cdsp.mdt", L"CDSP\\cdsp_dtb.mdt" } }
   };
   REG_HIVE Hive;
   EFI_FILE_PROTOCOL *File;
@@ -494,7 +516,7 @@ RegistryOpenPackages (EFI_FILE_PROTOCOL *Root, EFI_FILE_PROTOCOL *Packages[2])
   UINT32 Services;
   EFI_STATUS Status;
 
-  Packages[0] = Packages[1] = NULL;
+  Packages[0] = Packages[1] = Packages[2] = NULL;
   Status = RegOpen (Root, L"\\Windows\\System32\\config\\SYSTEM", &Hive);
   if (EFI_ERROR (Status)) { return Status; }
   if (Hive.Size < REG_HBINS_BASE * 2 || R32 (Hive.Header) != SIGNATURE_32 ('r', 'e', 'g', 'f') || R32 (Hive.Header + 28) != 0) {
@@ -529,7 +551,7 @@ RegistryOpenPackages (EFI_FILE_PROTOCOL *Root, EFI_FILE_PROTOCOL *Packages[2])
       File->Close (File);
     }
   }
-  Status = Packages[0] != NULL || Packages[1] != NULL ? EFI_SUCCESS : EFI_NOT_FOUND;
+  Status = Packages[0] != NULL || Packages[1] != NULL || Packages[2] != NULL ? EFI_SUCCESS : EFI_NOT_FOUND;
 done:
   RegClose (&Hive);
   return Status;

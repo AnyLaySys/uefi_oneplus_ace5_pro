@@ -42,15 +42,10 @@ QmpSend (
   IN CONST CHAR8  *Message
   );
 
-EFI_STATUS
-AdspInitialize (
+VOID
+FirmwareInitialize (
   IN EFI_HANDLE  *FileSystems,
   IN UINTN       FileSystemCount
-  );
-
-EFI_STATUS
-GpuInitialize (
-  VOID
   );
 
 #endif

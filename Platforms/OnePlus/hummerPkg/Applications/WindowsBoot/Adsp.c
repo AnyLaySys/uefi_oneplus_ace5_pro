@@ -57,23 +57,8 @@ typedef struct {
 } ADSP_ELF32_PHDR;
 
 STATIC QCOM_SCM_PROTOCOL  *mScm;
-STATIC EFI_FILE_PROTOCOL  *mPilPackages[2];
-
-STATIC
-BOOLEAN
-AdspOpenRoot (
-  IN  EFI_HANDLE         Handle,
-  OUT EFI_FILE_PROTOCOL  **Root
-  )
-{
-  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *FileSystem;
-  EFI_DEVICE_PATH_PROTOCOL         *DevicePath;
-
-  DevicePath = DevicePathFromHandle (Handle);
-  return (DevicePath != NULL) && !MsBootPolicyLibIsDevicePathUsb (DevicePath) &&
-         !EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiSimpleFileSystemProtocolGuid, (VOID **)&FileSystem)) &&
-         !EFI_ERROR (FileSystem->OpenVolume (FileSystem, Root));
-}
+STATIC BOOLEAN mCdspShared;
+STATIC BOOLEAN mAdspReady;
 
 STATIC
 EFI_STATUS
@@ -108,20 +93,6 @@ PilReadFile (
   if (Info != NULL) { FreePool (Info); }
   File->Close (File);
   return Status;
-}
-
-STATIC VOID
-PilFindPackages (EFI_HANDLE *FileSystems, UINTN Count)
-{
-  EFI_FILE_PROTOCOL *Root;
-  EFI_STATUS Status;
-
-  for (UINTN Index = 0; Index < Count; Index++) {
-    if (!AdspOpenRoot (FileSystems[Index], &Root)) { continue; }
-    Status = RegistryOpenPackages (Root, mPilPackages);
-    Root->Close (Root);
-    if (!EFI_ERROR (Status)) { break; }
-  }
 }
 
 STATIC
@@ -350,7 +321,6 @@ AdspVoteRail (
   UINT32      Offset;
   UINT32      Level;
   UINTN       Count;
-  EFI_STATUS  Status;
 
   Address = CmdDbAddress (Name);
   Count   = MIN (CmdDbAuxLength (Name) / 2, 16);
@@ -365,41 +335,21 @@ AdspVoteRail (
   }
   Offset = 0;
   Level  = (UINT32)(Count - 1);
-  Status = RpmhWrite (Address, 1, &Offset, &Level);
-  return Status;
+  return RpmhWrite (Address, 1, &Offset, &Level);
 }
 
-EFI_STATUS
-AdspInitialize (
-  IN EFI_HANDLE  *FileSystems,
-  IN UINTN       FileSystemCount
-  )
+STATIC VOID
+AdspInitialize (EFI_FILE_PROTOCOL *Package)
 {
-  UINT32                Step;
-  EFI_STATUS            Status;
-  EFI_FILE_PROTOCOL     *Directory;
-  EFI_FILE_PROTOCOL     *Package;
-  EFI_PHYSICAL_ADDRESS  Metadata[2] = { 0 };
-  UINTN                 Pages[2] = { 0 };
+  EFI_STATUS Status;
+  EFI_FILE_PROTOCOL *Directory;
+  EFI_PHYSICAL_ADDRESS Metadata[2] = { 0 };
+  UINTN Pages[2] = { 0 };
 
-  Status = gBS->LocateProtocol (&gQcomScmProtocolGuid, NULL, (VOID **)&mScm);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-  PilFindPackages (FileSystems, FileSystemCount);
-  Package = mPilPackages[0];
-  mPilPackages[0] = NULL;
-  if (Package == NULL) {
-    return EFI_NOT_FOUND;
-  }
+  if (mAdspReady || Package == NULL) { return; }
   Status = Package->Open (Package, &Directory, L"ADSP", EFI_FILE_MODE_READ, 0);
-  Package->Close (Package);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-
-  Step = QmpOpen ();
-  if (Step == 0) {
+  if (EFI_ERROR (Status)) { return; }
+  if (QmpOpen () == 0) {
     QmpSend ("{class: image, res: load_state, name: adsp, val: on}");
   }
   AdspVoteRail ("lcx.lvl");
@@ -409,74 +359,325 @@ AdspInitialize (
     Status = PilStartImage (Directory, L"adsp", TRUE, ADSP_PAS_ID, ADSP_MEM_BASE, ADSP_MEM_SIZE, &Metadata[1], &Pages[1]);
   }
   for (UINTN Image = 0; Image < ARRAY_SIZE (Pages); Image++) {
-    if (Pages[Image] != 0) {
-      gBS->FreePages (Metadata[Image], Pages[Image]);
+    if (Pages[Image] != 0) { gBS->FreePages (Metadata[Image], Pages[Image]); }
+  }
+  mAdspReady = !EFI_ERROR (Status);
+  Directory->Close (Directory);
+}
+
+STATIC VOID
+GpuInitialize (EFI_ACPI_SDT_PROTOCOL *Sdt, EFI_ACPI_HANDLE Root, EFI_FILE_PROTOCOL *Package)
+{
+  EFI_ACPI_HANDLE Name = NULL;
+  EFI_ACPI_DATA_TYPE Type;
+  CONST VOID *Data;
+  UINTN Size;
+  UINT8 Ready = 1;
+  EFI_STATUS Status;
+
+  Status = Sdt->FindPath (Root, "\\_SB_.GPU0.ZPRD", &Name);
+  if (!EFI_ERROR (Status) && Name != NULL) {
+    Status = Sdt->GetOption (Name, 2, &Type, &Data, &Size);
+    if (!EFI_ERROR (Status) && Type == EFI_ACPI_DATA_TYPE_CHILD && Size == 1 && *(CONST UINT8 *)Data == 0 && Package != NULL &&
+        !EFI_ERROR (PilStartImage (Package, L"gen80000_zap", FALSE, 13, 0x9B09A000, 0x2000, NULL, NULL))) {
+      Sdt->SetOption (Name, 2, &Ready, sizeof (Ready));
     }
   }
-  Directory->Close (Directory);
+  if (Name != NULL) { Sdt->Close (Name); }
+}
+
+STATIC EFI_STATUS
+CdspShareSync (VOID)
+{
+  EFI_PHYSICAL_ADDRESS Address = MAX_UINT32;
+  UINT64 Parameters[SCM_MAX_NUM_PARAMETERS] = { 0 };
+  UINT64 Results[SCM_MAX_NUM_RESULTS] = { 0 };
+  EFI_STATUS Status;
+  UINT32 *Source;
+  hyp_memprot_ipa_info_t *Region;
+  hyp_memprot_dstVM_perm_info_t *Dest;
+
+  if (mCdspShared) { return EFI_SUCCESS; }
+  Status = gBS->AllocatePages (AllocateMaxAddress, EfiBootServicesData, 1, &Address);
+  if (EFI_ERROR (Status)) { return Status; }
+  ZeroMem ((VOID *)(UINTN)Address, EFI_PAGE_SIZE);
+  Source = (UINT32 *)(UINTN)Address;
+  Region = (hyp_memprot_ipa_info_t *)(UINTN)(Address + 64);
+  Dest = (hyp_memprot_dstVM_perm_info_t *)(UINTN)(Address + 128);
+  *Source = AC_VM_HLOS;
+  Region->IPAaddr = 0x82600000;
+  Region->IPAsize = 0x100000;
+  Dest[0].dstVM = AC_VM_HLOS;
+  Dest[0].dstVMperm = VM_PERM_RW;
+  Dest[1].dstVM = 30;
+  Dest[1].dstVMperm = VM_PERM_RW;
+  Parameters[0] = Address + 64;
+  Parameters[1] = sizeof (*Region);
+  Parameters[2] = Address;
+  Parameters[3] = sizeof (*Source);
+  Parameters[4] = Address + 128;
+  Parameters[5] = 2 * sizeof (*Dest);
+  WriteBackDataCacheRange ((VOID *)(UINTN)Address, 192);
+  Status = mScm->ScmSipSysCall (mScm, HYP_MEM_PROTECT_ASSIGN,
+                              HYP_MEM_PROTECT_ASSIGN_PARAM_ID, Parameters, Results);
+  if (!EFI_ERROR (Status) && Results[1] != 0) { Status = EFI_DEVICE_ERROR; }
+  if (!EFI_ERROR (Status)) { mCdspShared = TRUE; }
+  gBS->FreePages (Address, 1);
   return Status;
 }
 
-EFI_STATUS
-GpuInitialize (
-  VOID
-  )
+STATIC EFI_STATUS
+CdspBootstrap (VOID)
 {
-  EFI_ACPI_SDT_PROTOCOL  *Sdt;
-  EFI_ACPI_SDT_HEADER    *Table;
-  EFI_ACPI_TABLE_VERSION Version;
-  EFI_ACPI_HANDLE       Root = NULL;
-  EFI_ACPI_HANDLE       Name = NULL;
-  EFI_ACPI_DATA_TYPE    Type;
-  CONST VOID            *Data;
-  UINTN                 Size;
-  UINTN                 Index;
-  UINTN                 Key;
-  UINT8                 Ready = 1;
-  EFI_STATUS            Status;
-  EFI_STATUS            CloseStatus;
-  EFI_FILE_PROTOCOL     *Package;
-  Package = mPilPackages[1];
-  mPilPackages[1] = NULL;
-  Status = gBS->LocateProtocol (&gEfiAcpiSdtProtocolGuid, NULL, (VOID **)&Sdt);
-  if (EFI_ERROR (Status)) {
-    goto done;
+  CONST UINTN Smem = 0x81D00000;
+  CONST UINTN Toc = Smem + 0x1FF000;
+  UINT32 Count = MmioRead32 (Toc + 8);
+  UINTN Part = 0;
+  UINT32 PartSize = 0;
+  UINTN Out = 0;
+  STATIC CONST UINT16 Items[] = { 432, 478, 479 };
+  STATIC CONST UINT32 Sizes[] = { 340, 32, 0x4000 };
+  EFI_STATUS Status = EFI_SUCCESS;
+
+  if (MmioRead32 (Toc) != 0x434F5424 || Count > (0x1000 - 32) / 48) { return EFI_NOT_READY; }
+  for (UINT32 Index = 0; Index < Count; Index++) {
+    UINTN Entry = Toc + 32 + Index * 48;
+    UINT16 Host0 = MmioRead16 (Entry + 12);
+    UINT16 Host1 = MmioRead16 (Entry + 14);
+    if (!((Host0 == 0 && Host1 == 5) || (Host0 == 5 && Host1 == 0))) { continue; }
+    UINT32 Offset = MmioRead32 (Entry);
+    PartSize = MmioRead32 (Entry + 4);
+    if (Offset >= 0x1FF000 || PartSize < 32 || PartSize > 0x1FF000 - Offset) { return EFI_COMPROMISED_DATA; }
+    Part = Smem + Offset;
+    break;
   }
-  for (Index = 0; !EFI_ERROR (Status = Sdt->GetAcpiTable (Index, &Table, &Version, &Key)); Index++) {
-    if (Table->Signature == SIGNATURE_32 ('D', 'S', 'D', 'T')) {
-      Status = Sdt->OpenSdt (Key, &Root);
-      break;
+  if (Part == 0 || MmioRead32 (Part) != 0x54525024) { return EFI_NOT_READY; }
+  BOOLEAN Locked = FALSE;
+  for (UINTN Tick = 0; Tick < 10000; Tick++) {
+    MmioWrite32 (0x01F43000, 1);
+    if (MmioRead32 (0x01F43000) == 1) { Locked = TRUE; break; }
+    gBS->Stall (1);
+  }
+  if (!Locked) { return EFI_TIMEOUT; }
+  for (UINTN Index = 0; Index < ARRAY_SIZE (Items); Index++) {
+    UINTN Found = 0;
+    UINT32 End = MmioRead32 (Part + 12);
+    if (End < 32 || End > PartSize) { Status = EFI_COMPROMISED_DATA; goto done; }
+    for (UINT32 At = 32; At <= End - 16;) {
+      UINTN Entry = Part + At;
+      UINT32 Length = MmioRead32 (Entry + 4);
+      UINT16 Padding = MmioRead16 (Entry + 8);
+      UINT16 Header = MmioRead16 (Entry + 10);
+      if (MmioRead16 (Entry) != 0xA5A5 || Padding > Length || Header > End - At - 16 ||
+          Length > End - At - 16 - Header) { Status = EFI_COMPROMISED_DATA; goto done; }
+      if (MmioRead16 (Entry + 2) == Items[Index]) {
+        if (Length - Padding < Sizes[Index]) { Status = EFI_BAD_BUFFER_SIZE; goto done; }
+        Found = Entry + 16 + Header;
+        break;
+      }
+      At += 16 + Header + Length;
     }
+    if (Found == 0) {
+      UINT32 Limit = MmioRead32 (Part + 16);
+      UINT32 Length = ALIGN_VALUE (Sizes[Index], 8);
+      if (Limit > PartSize || End > Limit || Limit - End < 16 || Length > Limit - End - 16) {
+        Status = EFI_OUT_OF_RESOURCES;
+        goto done;
+      }
+      UINTN Entry = Part + End;
+      ZeroMem ((VOID *)(Entry + 16), Length);
+      MmioWrite16 (Entry, 0xA5A5);
+      MmioWrite16 (Entry + 2, Items[Index]);
+      MmioWrite32 (Entry + 4, Length);
+      MmioWrite16 (Entry + 8, (UINT16)(Length - Sizes[Index]));
+      MmioWrite16 (Entry + 10, 0);
+      MmioWrite32 (Entry + 12, 0);
+      MemoryFence ();
+      MmioWrite32 (Part + 12, End + 16 + Length);
+      Found = Entry + 16;
+    }
+    if (Index == 0) { Out = Found; }
   }
-  if (!EFI_ERROR (Status)) {
-    Status = Sdt->FindPath (Root, "\\_SB_.GPU0.ZPRD", &Name);
+  ZeroMem ((VOID *)Out, 340);
+  MmioWrite32 (Out, 0x504D5324);
+  MmioWrite16 (Out + 8, 0);
+  MmioWrite16 (Out + 10, 5);
+  MmioWrite16 (Out + 12, 16);
+  MmioWrite16 (Out + 14, 1);
+  CopyMem ((VOID *)(Out + 20), "master-kernel", 13);
+  MemoryFence ();
+  MmioWrite32 (Out + 4, 0x101);
+  MmioWrite32 (0x0040600C, (6U << 16) | 2);
+done:
+  MemoryFence ();
+  MmioWrite32 (0x01F43000, 0);
+  return Status;
+}
+
+STATIC BOOLEAN
+CdspReady (VOID)
+{
+  CONST UINTN Smem = 0x81D00000;
+  CONST UINTN Toc = Smem + 0x1FF000;
+  UINT32 Count = MmioRead32 (Toc + 8);
+  if (MmioRead32 (Toc) != 0x434F5424 || Count > (0x1000 - 32) / 48) { return FALSE; }
+  for (UINT32 Index = 0; Index < Count; Index++) {
+    UINTN Entry = Toc + 32 + Index * 48;
+    UINT16 Host0 = MmioRead16 (Entry + 12);
+    UINT16 Host1 = MmioRead16 (Entry + 14);
+    if (!((Host0 == 0 && Host1 == 5) || (Host0 == 5 && Host1 == 0))) { continue; }
+    UINT32 Offset = MmioRead32 (Entry);
+    UINT32 Size = MmioRead32 (Entry + 4);
+    if (Offset >= 0x1FF000 || Size < 32 || Size > 0x1FF000 - Offset) { return FALSE; }
+    UINTN Part = Smem + Offset;
+    UINT32 End = MmioRead32 (Part + 12);
+    if (MmioRead32 (Part) != 0x54525024 || End < 32 || End > Size) { return FALSE; }
+    for (UINT32 At = 32; At <= End - 16;) {
+      UINTN Item = Part + At;
+      UINT32 Length = MmioRead32 (Item + 4);
+      UINT16 Padding = MmioRead16 (Item + 8);
+      UINT16 Header = MmioRead16 (Item + 10);
+      if (MmioRead16 (Item) != 0xA5A5 || Padding > Length || Header > End - At - 16 ||
+          Length > End - At - 16 - Header) { return FALSE; }
+      if (MmioRead16 (Item + 2) == 94 && Length - Padding >= 20) {
+        UINTN In = Item + 16 + Header;
+        UINT16 Entries = MIN (MmioRead16 (In + 14), 16);
+        UINT32 PeerVersion = MmioRead32 (In + 4) & 255;
+        if (MmioRead32 (In) != 0x504D5324 || MmioRead32 (In + 8) != 5 ||
+            PeerVersion < 1 || PeerVersion > 2) { return FALSE; }
+        for (UINT16 I = 0; I < Entries && 20U + I * 20U + 20U <= Length - Padding; I++) {
+          UINTN State = In + 20 + I * 20;
+          if (CompareMem ((CONST VOID *)State, "slave-kernel", 13) == 0) {
+            return (MmioRead32 (State + 16) & 3) == 2;
+          }
+        }
+      }
+      At += 16 + Header + Length;
+    }
+    return FALSE;
   }
+  return FALSE;
+}
+
+STATIC VOID
+CdspInitialize (EFI_ACPI_SDT_PROTOCOL *Sdt, EFI_ACPI_HANDLE Root, EFI_FILE_PROTOCOL *Package)
+{
+  EFI_ACPI_HANDLE Name = NULL;
+  EFI_ACPI_DATA_TYPE Type;
+  CONST VOID *Data;
+  UINTN Size;
+  UINT8 Ready = 1;
+  EFI_STATUS Status;
+  EFI_FILE_PROTOCOL *Directory = NULL;
+  EFI_PHYSICAL_ADDRESS Metadata[2] = { 0 };
+  UINTN Pages[2] = { 0 };
+  BOOLEAN Started = FALSE;
+
+  Status = Sdt->FindPath (Root, "\\_SB_.NPU0.NRDY", &Name);
   if (!EFI_ERROR (Status)) {
     Status = Name == NULL ? EFI_NOT_FOUND : Sdt->GetOption (Name, 2, &Type, &Data, &Size);
   }
+  if (EFI_ERROR (Status)) { goto done; }
+  if (Type != EFI_ACPI_DATA_TYPE_CHILD || Size != 1 || *(CONST UINT8 *)Data > 1) {
+    Status = EFI_COMPROMISED_DATA;
+    goto done;
+  }
+  if (*(CONST UINT8 *)Data != 0) { goto done; }
+  if (Package == NULL) { Status = EFI_NOT_FOUND; goto done; }
+
+  Status = Package->Open (Package, &Directory, L"CDSP", EFI_FILE_MODE_READ, 0);
+  if (EFI_ERROR (Status)) { goto done; }
+  if (QmpOpen () != 0 || !QmpSend ("{class: image, res: load_state, name: cdsp, val: on}")) {
+    Status = EFI_DEVICE_ERROR;
+    goto done;
+  }
+  UINT32 Xo = CmdDbAddress ("xo.lvl");
+  UINT32 XoOffset = 0;
+  UINT32 XoEnable = 3;
+
+  Status = Xo == 0 ? EFI_NOT_FOUND : RpmhWrite (Xo, 1, &XoOffset, &XoEnable);
+  if (!EFI_ERROR (Status)) { Status = AdspVoteRail ("cx.lvl"); }
+  if (!EFI_ERROR (Status)) { Status = AdspVoteRail ("mxc.lvl"); }
+  if (!EFI_ERROR (Status)) { Status = AdspVoteRail ("nsp.lvl"); }
+  if (EFI_ERROR (Status)) { goto done; }
+  UINT32 Co0 = CmdDbAddress ("CO0");
+  UINT32 Co0Enable = BIT30 | BIT29 | 1;
+  Status = Co0 == 0 ? EFI_NOT_FOUND : RpmhWrite (Co0, 1, &XoOffset, &Co0Enable);
+  if (EFI_ERROR (Status)) { goto done; }
+
+  Status = CdspBootstrap ();
+  if (EFI_ERROR (Status)) { goto done; }
+  Status = CdspShareSync ();
+  if (EFI_ERROR (Status)) { goto done; }
+
+  Status = PilStartImage (Directory, L"cdsp_dtb", TRUE, 0x25, 0x9EB00000, 0x80000, &Metadata[0], &Pages[0]);
   if (!EFI_ERROR (Status)) {
-    if (Type != EFI_ACPI_DATA_TYPE_CHILD || Size != 1 || *(CONST UINT8 *)Data > 1) {
-      Status = EFI_COMPROMISED_DATA;
-    } else if (*(CONST UINT8 *)Data == 0) {
-      Status = mScm == NULL ? EFI_NOT_READY : Package == NULL ? EFI_NOT_FOUND :
-        PilStartImage (Package, L"gen80000_zap", FALSE, 13, 0x9B09A000, 0x2000, NULL, NULL);
-      if (!EFI_ERROR (Status)) {
-        Status = Sdt->SetOption (Name, 2, &Ready, sizeof (Ready));
-      }
+    Status = PilStartImage (Directory, L"cdsp", TRUE, 18, 0x9D200000, 0x1900000, &Metadata[1], &Pages[1]);
+    Started = !EFI_ERROR (Status);
+  }
+  if (!EFI_ERROR (Status)) {
+    Status = EFI_TIMEOUT;
+    for (UINTN Tick = 0; Tick < 5000; Tick++) {
+      if (CdspReady ()) { Status = EFI_SUCCESS; break; }
+      gBS->Stall (1000);
     }
   }
+  if (!EFI_ERROR (Status)) { Status = Sdt->SetOption (Name, 2, &Ready, sizeof (Ready)); }
 done:
-  if (Package != NULL) {
-    Package->Close (Package);
-  }
-  if (Name != NULL) {
-    CloseStatus = Sdt->Close (Name);
-    if (!EFI_ERROR (Status)) {
-      Status = CloseStatus;
+  if (Started && EFI_ERROR (Status)) { AdspScm (TZ_PIL_UNLOCK_XPU_ID, TZ_PIL_UNLOCK_XPU_ID_PARAM_ID, 18, 0, 0); }
+  {
+    EFI_ACPI_HANDLE Error = NULL;
+    UINT32 Value = (UINT32)Status;
+    UINT8 Encoded[5] = { 0x0C, 0, 0, 0, 0 };
+    CopyMem (Encoded + 1, &Value, sizeof (Value));
+    if (!EFI_ERROR (Sdt->FindPath (Root, "\\_SB_.NPU0.NERR", &Error)) && Error != NULL) {
+      Sdt->SetOption (Error, 2, Encoded, sizeof (Encoded));
+      Sdt->Close (Error);
     }
   }
-  if (Root != NULL) {
-    Sdt->Close (Root);
+  for (UINTN Image = 0; Image < ARRAY_SIZE (Pages); Image++) {
+    if (Pages[Image] != 0) { gBS->FreePages (Metadata[Image], Pages[Image]); }
   }
-  return Status;
+  if (Directory != NULL) { Directory->Close (Directory); }
+  if (Name != NULL) { Sdt->Close (Name); }
+}
+
+VOID
+FirmwareInitialize (EFI_HANDLE *FileSystems, UINTN FileSystemCount)
+{
+  EFI_FILE_PROTOCOL *Packages[3] = { NULL };
+  EFI_FILE_PROTOCOL *Volume;
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *FileSystem;
+  EFI_DEVICE_PATH_PROTOCOL *Path;
+  EFI_ACPI_SDT_PROTOCOL *Sdt;
+  EFI_ACPI_SDT_HEADER *Table;
+  EFI_ACPI_TABLE_VERSION Version;
+  EFI_ACPI_HANDLE Root;
+  UINTN Key;
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gQcomScmProtocolGuid, NULL, (VOID **)&mScm))) { return; }
+  for (UINTN Index = 0; Index < FileSystemCount; Index++) {
+    Path = DevicePathFromHandle (FileSystems[Index]);
+    if (Path == NULL || MsBootPolicyLibIsDevicePathUsb (Path) ||
+        EFI_ERROR (gBS->HandleProtocol (FileSystems[Index], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&FileSystem)) ||
+        EFI_ERROR (FileSystem->OpenVolume (FileSystem, &Volume))) { continue; }
+    EFI_STATUS Status = RegistryOpenPackages (Volume, Packages);
+    Volume->Close (Volume);
+    if (!EFI_ERROR (Status)) { break; }
+  }
+  AdspInitialize (Packages[0]);
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiAcpiSdtProtocolGuid, NULL, (VOID **)&Sdt))) {
+    for (UINTN Index = 0; !EFI_ERROR (Sdt->GetAcpiTable (Index, &Table, &Version, &Key)); Index++) {
+      if (Table->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T')) { continue; }
+      if (!EFI_ERROR (Sdt->OpenSdt (Key, &Root))) {
+        GpuInitialize (Sdt, Root, Packages[1]);
+        CdspInitialize (Sdt, Root, Packages[2]);
+        Sdt->Close (Root);
+      }
+      break;
+    }
+  }
+  for (UINTN Index = 0; Index < ARRAY_SIZE (Packages); Index++) {
+    if (Packages[Index] != NULL) { Packages[Index]->Close (Packages[Index]); }
+  }
 }

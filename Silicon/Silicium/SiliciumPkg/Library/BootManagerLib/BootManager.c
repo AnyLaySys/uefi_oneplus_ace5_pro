@@ -5,7 +5,6 @@
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
 
-#include <Library/DebugLib.h>
 #include <Library/AcpiTableUpdateLib.h>
 #include <Library/DeviceBootManagerLib.h>
 #include <Library/PlatformBootManagerLib.h>
@@ -32,21 +31,16 @@ VOID
 EFIAPI
 PlatformBootManagerBeforeConsole ()
 {
-  // Signal End Of DXE
   EfiEventGroupSignal (&gEfiEndOfDxeEventGroupGuid);
 
-  // Dispatch Deferred Images
   EfiBootManagerDispatchDeferredImages ();
 
-  // Register Boot Options
   MsBootOptionsLibRegisterDefaultBootOptions ();
 
-  // Register Console Variables
   EfiBootManagerUpdateConsoleVariable (ConIn,  (EFI_DEVICE_PATH_PROTOCOL *)&KeypadDevicePath,  NULL);
   EfiBootManagerUpdateConsoleVariable (ConOut, (EFI_DEVICE_PATH_PROTOCOL *)&DisplayDevicePath, NULL);
   EfiBootManagerUpdateConsoleVariable (ErrOut, (EFI_DEVICE_PATH_PROTOCOL *)&DisplayDevicePath, NULL);
 
-  // Execute Secondary Before Console
   DeviceBootManagerBeforeConsole (NULL, NULL);
 }
 
@@ -75,7 +69,6 @@ VOID
 EFIAPI
 PlatformBootManagerOnDemandConInConnect ()
 {
-  // Execute Secondary On Demand
   DeviceBootManagerOnDemandConInConnect ();
 }
 
@@ -83,7 +76,6 @@ VOID
 EFIAPI
 PlatformBootManagerProcessBootCompletion (OUT EFI_BOOT_MANAGER_LOAD_OPTION *BootOption)
 {
-  return;
 }
 
 VOID
@@ -91,6 +83,7 @@ EFIAPI
 PlatformBootManagerPriorityBoot (IN OUT UINT16 **BootNext)
 {
   EFI_KEY_DATA Key;
+  EFI_BOOT_MANAGER_LOAD_OPTION LoadOption;
 
   if (mKeypad != NULL) {
     if (!EFI_ERROR (mKeypad->ReadKeyStrokeEx (mKeypad, &Key)) && Key.Key.ScanCode == SCAN_DOWN) {
@@ -101,7 +94,11 @@ PlatformBootManagerPriorityBoot (IN OUT UINT16 **BootNext)
     }
   }
   if (mBootMenuRequested) {
-    PlatformBootManagerUnableToBoot ();
+    mBootMenuRequested = FALSE;
+    if (!EFI_ERROR (MsBootOptionsLibGetBootManagerMenu (&LoadOption, NULL))) {
+      EfiBootManagerBoot (&LoadOption);
+      EfiBootManagerFreeLoadOption (&LoadOption);
+    }
   }
 }
 
@@ -115,31 +112,25 @@ VOID
 EFIAPI
 PlatformBootManagerUnableToBoot ()
 {
-  EFI_STATUS                   Status;
   EFI_BOOT_MANAGER_LOAD_OPTION LoadOption;
 
-  Status = MsBootOptionsLibGetBootManagerMenu (&LoadOption, NULL);
-  if (EFI_ERROR (Status)) {
-    return;
+  if (!EFI_ERROR (MsBootOptionsLibGetDefaultBootApp (&LoadOption, NULL))) {
+    EfiBootManagerBoot (&LoadOption);
+    EfiBootManagerFreeLoadOption (&LoadOption);
   }
-
-  EfiBootManagerBoot (&LoadOption);
-  EfiBootManagerFreeLoadOption (&LoadOption);
+  if (!EFI_ERROR (MsBootOptionsLibGetBootManagerMenu (&LoadOption, NULL))) {
+    EfiBootManagerBoot (&LoadOption);
+    EfiBootManagerFreeLoadOption (&LoadOption);
+  }
 }
 
 VOID
 EFIAPI
 PlatformBootManagerBdsEntry ()
 {
-  EFI_STATUS Status;
+  SetupSecureBoot ();
 
-  // Setup Secure Boot
-  Status = SetupSecureBoot ();
-  ASSERT_EFI_ERROR (Status);
-
-  // Update ACPI Tables
   UpdateAcpiTables ();
 
-  // Execute Secondary BDS Entry
   DeviceBootManagerBdsEntry ();
 }

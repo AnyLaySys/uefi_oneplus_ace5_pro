@@ -20,27 +20,27 @@
   MdeModulePkg/MdeModulePkg.dec
   SiliciumPkg/SiliciumPkg.dec
   hummerPkg/hummer.dec
+  QcomPkg/QcomPkg.dec
 
 [LibraryClasses]
-  DebugLib
+  BaseLib
   DevicePathLib
-  DxeServicesLib
   UefiBootManagerLib
   UefiBootServicesTableLib
   PlatformBootOptionsLib
   MemoryAllocationLib
-  UefiLib
   PcdLib
+  UefiLib
 
 [Guids]
   gMsBootPolicyFileGuid
 
 [Protocols]
   gEfiLoadedImageProtocolGuid
-  gEfiFirmwareVolume2ProtocolGuid
 
 [FixedPcd]
   gSiliciumPkgTokenSpaceGuid.PcdUfpLoaderFile
+  gQcomPkgTokenSpaceGuid.PcdMassStorageFile
 
 [Pcd]
   gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile

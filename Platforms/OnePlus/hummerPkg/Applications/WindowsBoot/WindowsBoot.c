@@ -4,7 +4,6 @@
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DevicePathLib.h>
-#include <Library/DebugLib.h>
 #include <Library/FdtLib.h>
 #include <Library/HobLib.h>
 #include <Library/IoLib.h>
@@ -18,7 +17,6 @@
 #include <Protocol/EFIUsbMsd.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/UsbFunctionIo.h>
-#include <Protocol/PartitionInfo.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/PreservedBootLogo.h>
 #include <LinuxPayload.h>
@@ -26,51 +24,44 @@
 
 STATIC EFI_GUID mPayloadGuid = HUMMER_LINUX_PAYLOAD_HOB_GUID;
 VOID HummerUpdateCpuSmbios (EFI_HANDLE ImageHandle);
-EFI_STATUS HummerCameraDmaInitialize (VOID);
 
 STATIC
 EFI_STATUS
-TryBootFile (
+BootWindows (
   IN EFI_HANDLE ImageHandle,
   IN EFI_HANDLE FileSystemHandle,
-  IN CONST CHAR16 *FileName
+  IN EFI_HANDLE *FileSystems,
+  IN UINTN FileSystemCount
   )
 {
   EFI_STATUS Status;
-  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *FileSystem;
-  EFI_FILE_PROTOCOL *Root;
-  EFI_FILE_PROTOCOL *File;
   EFI_DEVICE_PATH_PROTOCOL *Path;
   EFI_HANDLE Child;
   EFI_PRESERVED_BOOT_LOGO_PROTOCOL *Logo;
 
-  Status = gBS->HandleProtocol (FileSystemHandle, &gEfiSimpleFileSystemProtocolGuid, (VOID **)&FileSystem);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-  Status = FileSystem->OpenVolume (FileSystem, &Root);
-  if (EFI_ERROR (Status)) {
-    return Status;
-  }
-  Status = Root->Open (Root, &File, (CHAR16 *)FileName, EFI_FILE_MODE_READ, 0);
-  if (EFI_ERROR (Status)) {
-    Root->Close (Root);
-    return Status;
-  }
-  File->Close (File);
-
-  Path = FileDevicePath (FileSystemHandle, FileName);
+  Path = FileDevicePath (FileSystemHandle, L"\\EFI\\BOOT\\BOOTAA64.EFI");
   if (Path == NULL) {
-    Root->Close (Root);
     return EFI_OUT_OF_RESOURCES;
   }
   Status = gBS->LoadImage (TRUE, ImageHandle, Path, NULL, 0, &Child);
   FreePool (Path);
   if (!EFI_ERROR (Status)) {
+    Pcie0Initialize ();
+    MmioWrite32 (0x0F135004, 0);
+    MmioWrite32 (0x0F135000, 0x200);
+    {
+      CONST CHAR8 *Names[] = { "ldob1", "ldob9" };
+      CONST UINT32 Voltages[] = { 1800, 3056 };
+      CONST UINT32 Offsets[] = { 0, 8, 4 };
+      for (UINTN Rail = 0; Rail < ARRAY_SIZE (Names); Rail++) {
+        UINT32 Address = CmdDbAddress (Names[Rail]);
+        UINT32 Values[] = { Voltages[Rail], 7, 1 };
+        if (Address != 0) { RpmhWrite (Address, ARRAY_SIZE (Values), Offsets, Values); }
+      }
+    }
+    FirmwareInitialize (FileSystems, FileSystemCount);
     Status = InstallWindowsKernelPatch ();
     if (!EFI_ERROR (Status)) {
-      EFI_STATUS CameraStatus = HummerCameraDmaInitialize ();
-      DEBUG ((DEBUG_INFO, "Camera DMA initialization: %r\n", CameraStatus));
       HummerUpdateCpuSmbios (ImageHandle);
       if (!EFI_ERROR (gBS->LocateProtocol (&gPreservedBootLogoProtocolGuid, NULL, (VOID **)&Logo))) {
         Logo->Restore ();
@@ -80,7 +71,6 @@ TryBootFile (
     UninstallWindowsKernelPatch ();
     gBS->UnloadImage (Child);
   }
-  Root->Close (Root);
   return Status;
 }
 
@@ -210,9 +200,7 @@ WindowsBootEntry (
   EFI_USB_MSD_PROTOCOL *Msd;
   EFI_USBFN_IO_PROTOCOL *Usb;
   EFI_HANDLE *Handles;
-  EFI_HANDLE *BlockHandles;
   UINTN Count;
-  UINTN BlockCount;
   UINTN Index;
   EFI_DEVICE_PATH_PROTOCOL *DevicePath;
 
@@ -232,15 +220,16 @@ WindowsBootEntry (
   if (EFI_ERROR (Status)) {
     return Status;
   }
-  EfiBootManagerConnectAll ();
-
   Status = gBS->LocateHandleBuffer (
-    ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &BlockCount, &BlockHandles);
+    ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Handles);
   if (!EFI_ERROR (Status)) {
-    for (Index = 0; Index < BlockCount; Index++) {
-      gBS->ConnectController (BlockHandles[Index], NULL, NULL, TRUE);
+    for (Index = 0; Index < Count; Index++) {
+      DevicePath = DevicePathFromHandle (Handles[Index]);
+      if (DevicePath != NULL && !MsBootPolicyLibIsDevicePathUsb (DevicePath)) {
+        gBS->ConnectController (Handles[Index], NULL, NULL, TRUE);
+      }
     }
-    FreePool (BlockHandles);
+    FreePool (Handles);
   }
 
   Status = gBS->LocateProtocol (&gEfiUsbfnIoProtocolGuid, NULL, (VOID **)&Usb);
@@ -260,29 +249,13 @@ WindowsBootEntry (
     return Status;
   }
 
-  Pcie0Initialize ();
-  MmioWrite32 (0x0F135004, 0);
-  MmioWrite32 (0x0F135000, 0x200);
-  {
-    CONST CHAR8 *Names[] = { "ldob1", "ldob9" };
-    CONST UINT32 Voltages[] = { 1800, 3056 };
-    CONST UINT32 Offsets[] = { 0, 8, 4 };
-    for (UINTN Rail = 0; Rail < ARRAY_SIZE (Names); Rail++) {
-      UINT32 Address = CmdDbAddress (Names[Rail]);
-      UINT32 Values[] = { Voltages[Rail], 7, 1 };
-      if (Address != 0) { RpmhWrite (Address, ARRAY_SIZE (Values), Offsets, Values); }
-    }
-  }
-  AdspInitialize (Handles, Count);
-  GpuInitialize ();
-
   Status = EFI_NOT_FOUND;
   for (Index = 0; Index < Count; Index++) {
     DevicePath = DevicePathFromHandle (Handles[Index]);
     if (DevicePath == NULL || MsBootPolicyLibIsDevicePathUsb (DevicePath)) {
       continue;
     }
-    Status = TryBootFile (ImageHandle, Handles[Index], L"\\EFI\\BOOT\\BOOTAA64.EFI");
+    Status = BootWindows (ImageHandle, Handles[Index], Handles, Count);
     if (!EFI_ERROR (Status)) {
       break;
     }

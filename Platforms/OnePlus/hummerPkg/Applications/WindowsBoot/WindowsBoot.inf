@@ -14,7 +14,6 @@
   Adsp.c
   Registry.c
   Registry.h
-  CameraDma.c
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -31,7 +30,6 @@
   IoLib
   DevicePathLib
   DxeServicesTableLib
-  DebugLib
   FdtLib
   HobLib
   MemoryAllocationLib
@@ -48,7 +46,7 @@
   gPreservedBootLogoProtocolGuid
   gEfiClockProtocolGuid
   gEfiSmbiosProtocolGuid
-  gEfiPartitionInfoProtocolGuid
+  gEfiBlockIoProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
   gEfiUsbMsdProtocolGuid
   gEfiUsbfnIoProtocolGuid
