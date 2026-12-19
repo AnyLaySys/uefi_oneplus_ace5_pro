@@ -3,6 +3,7 @@
 #include <Library/RfsProtectionLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
+#include <Protocol/EFIDDRGetConfig.h>
 
 STATIC VOID EFIAPI
 DummyNotify (IN EFI_EVENT Event, IN VOID *Context)
@@ -72,5 +73,23 @@ DeviceBootManagerUnableToBoot (VOID)
 VOID EFIAPI
 DeviceBootManagerBdsEntry (VOID)
 {
+  EFI_DDRGETINFO_PROTOCOL *Ddr;
+  ddr_freq_plan_entry Plan;
+  UINT32 Frequency = 0;
+
   ProtectRfsSharedArea ();
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiDDRGetInfoProtocolGuid, NULL, (VOID **)&Ddr)) &&
+      Ddr->Revision >= 0x30000 &&
+      !EFI_ERROR (Ddr->GetDDRFreqTable (Ddr, &Plan)) &&
+      Plan.num_ddr_freqs <= ARRAY_SIZE (Plan.ddr_freq)) {
+    for (UINTN Index = 0; Index < Plan.num_ddr_freqs; Index++) {
+      if (Plan.ddr_freq[Index].enable && Plan.ddr_freq[Index].freq_khz <= 4761000) {
+        Frequency = MAX (Frequency, Plan.ddr_freq[Index].freq_khz);
+      }
+    }
+    if (Frequency != 0) {
+      Ddr->SetDDRFreq (Ddr, Frequency);
+    }
+  }
 }

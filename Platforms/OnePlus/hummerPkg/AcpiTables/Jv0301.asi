@@ -1,0 +1,69 @@
+Device (JFP0)
+{
+    Name (_HID, "HMRF0301")
+    Name (_UID, Zero)
+    Name (_CCA, One)
+    Name (_STA, 0x0F)
+    Name (_CRS, ResourceTemplate ()
+    {
+        Memory32Fixed (ReadOnly, 0x00A88000, 0x4000)
+        Memory32Fixed (ReadWrite, 0x00A1C000, 0x4000)
+        Memory32Fixed (ReadWrite, 0x0F128000, 0x4000)
+        Memory32Fixed (ReadWrite, 0x0F14E000, 0x1000)
+    })
+    Method (JLD0, 0, NotSerialized) { Return (0x00041800) }
+    Method (JWIN, 0, NotSerialized) { Return (0x00A1C000) }
+    Method (JG03, 0, NotSerialized) { Return (0x03010001) }
+    OperationRegion (JPMX, SystemMemory, 0x0F128000, 0x3004)
+    Field (JPMX, DWordAcc, NoLock, Preserve)
+    {
+        JP40, 32, Offset (0x1000), JP41, 32,
+        Offset (0x2000), JP42, 32, Offset (0x3000), JP43, 32
+    }
+    Method (JPIN, 0, Serialized)
+    {
+        Return (((JP40 >> 2) & 15) | (((JP41 >> 2) & 15) << 4) |
+                (((JP42 >> 2) & 15) << 8) | (((JP43 >> 2) & 15) << 12))
+    }
+    Method (JCFG, 0, NotSerialized) { Return (Zero) }
+    OperationRegion (JCBR, SystemMemory, 0x0011827C, 4)
+    Field (JCBR, DWordAcc, NoLock, Preserve) { JCBV, 32 }
+    Name (JCOW, Zero)
+    Method (JCVT, 1, Serialized)
+    {
+        If (!Arg0)
+        {
+            If (!JCOW) { Return (One) }
+            If (QVEN == 0xFFFFFFFF) { Return (Zero) }
+            VOTE (0x01000000, Zero)
+            If (QVEN & 0x01000000) { Return (Zero) }
+            JCOW = Zero
+            Return (One)
+        }
+        Local0 = QVEN
+        If (JCOW || (Local0 == 0xFFFFFFFF) || (Local0 & 0x01000000)) { Return (2) }
+        If ((Local0 & 0x003C0000) != 0x003C0000) { Return (3) }
+        Local1 = JCBV
+        If ((Local1 == 0xFFFFFFFF) || !(Local1 & 0x80000000)) { Return (4) }
+        JCOW = One
+        VOTE (0x01000000, One)
+        Local2 = 50
+        While (Local2)
+        {
+            Local0 = QVEN
+            If ((Local0 == 0xFFFFFFFF) || ((Local0 & 0x013C0000) != 0x013C0000)) { Break }
+            If (!(JCBV & 0x80000000)) { Return (One) }
+            Sleep (One)
+            Local2--
+        }
+        If (QVEN != 0xFFFFFFFF)
+        {
+            VOTE (0x01000000, Zero)
+            If (!(QVEN & 0x01000000)) { JCOW = Zero }
+        }
+        Return (5)
+    }
+    Method (JENA, 0, NotSerialized) { Return (JCVT (One)) }
+    Method (JREL, 0, NotSerialized) { Return (JCVT (Zero)) }
+    Method (JCBK, 0, NotSerialized) { Return (JCBV) }
+}

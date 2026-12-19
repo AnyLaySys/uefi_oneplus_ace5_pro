@@ -165,16 +165,14 @@ GetDdrSpeeds (
     return Status;
   }
 
-  // Go thru each DDR Freq
-  for (UINT8 i = 0; i < DdrFreqTable.num_ddr_freqs; i++) {
-    // Verify DDR Freq
-    if (!DdrFreqTable.ddr_freq[i].freq_khz || !DdrFreqTable.ddr_freq[i].enable) {
-      continue;
-    }
+  if (DdrFreqTable.num_ddr_freqs > ARRAY_SIZE (DdrFreqTable.ddr_freq)) {
+    return EFI_COMPROMISED_DATA;
+  }
 
-    // Save Max DDR Freq
-    if (i == DdrFreqTable.num_ddr_freqs - 1) {
-      *MaxSpeed = DdrFreqTable.ddr_freq[i].freq_khz / 1000;
+  *MaxSpeed = 0;
+  for (UINT8 i = 0; i < DdrFreqTable.num_ddr_freqs; i++) {
+    if (DdrFreqTable.ddr_freq[i].enable) {
+      *MaxSpeed = MAX (*MaxSpeed, DdrFreqTable.ddr_freq[i].freq_khz / 1000);
     }
   }
 

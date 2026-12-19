@@ -1,6 +1,6 @@
 #define GPU_IRQ(n) Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { n }
 
-DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 2)
+DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 3)
 {
     Scope (\_SB)
     {
@@ -21,6 +21,34 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 2)
         Device (CPU5) { Name (_HID, "ACPI0007") Name (_UID, 5) }
         Device (CPU6) { Name (_HID, "ACPI0007") Name (_UID, 6) }
         Device (CPU7) { Name (_HID, "ACPI0007") Name (_UID, 7) }
+
+        Device (CPWR)
+        {
+            Name (_HID, "HMRC8750")
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x16430000, 0x00005000)
+                Memory32Fixed (ReadWrite, 0x0C228000, 0x00001000)
+                Memory32Fixed (ReadWrite, 0x0C229000, 0x00001000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 58 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 803 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 804 }
+            })
+        }
+
+        Device (DDR0)
+        {
+            Name (_HID, "HMRD8750")
+            Name (_UID, 0)
+            Name (_CCA, 0)
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x240B3300, 0x00000400)
+                Memory32Fixed (ReadWrite, 0x240B7300, 0x00000400)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 613 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 37 }
+            })
+        }
 
         Device (SMM0)
         {
@@ -137,6 +165,8 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 2)
             }
         }
 
+#include "Jv0301.asi"
+
         Device (TPD0)
         {
             Name (_HID, "SYNA3910")
@@ -146,6 +176,7 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 2)
             {
                 Memory32Fixed (ReadWrite, 0x00A90000, 0x00004000)
                 Memory32Fixed (ReadWrite, 0x00A14000, 0x00004000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 652 }
             })
             Method (QVOT, 1, NotSerialized) { Return (\_SB.VOTE (Arg0, One)) }
         }
@@ -179,6 +210,9 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 2)
             Name (_CRS, ResourceTemplate ()
             {
                 Memory32Fixed (ReadWrite, 0x00990000, 0x00004000)
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, Exclusive) { 651 }
+                Memory32Fixed (ReadWrite, 0x06CA0000, 0x00007000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 170 }
             })
             Method (QVOT, 1, NotSerialized) { Return (\_SB.VOTE (Arg0, One)) }
         }
@@ -391,7 +425,26 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 2)
             Name (_CRS, ResourceTemplate ()
             {
                 Memory32Fixed (ReadWrite, 0x0F142000, 0x00002000)
+                Memory32Fixed (ReadWrite, 0x00984000, 0x00004000)
+                Memory32Fixed (ReadOnly, 0x00117020, 0x0000001C)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 497 }
             })
+            OperationRegion (BCLK, SystemMemory, 0x00117020, 0x1C)
+            Field (BCLK, DWordAcc, NoLock, Preserve)
+            {
+                BHST, 32, BCMD, 32, BCFG, 32
+            }
+            Method (_PS0, 0, Serialized)
+            {
+                \_SB.VOTE (0x0980, One)
+                BCFG = One
+                BCMD |= One
+                Local0 = 500
+                While ((BCMD & One) && Local0) { Stall (One) Local0-- }
+                Local0 = 200
+                While ((BHST & 0x80000000) && Local0) { Stall (One) Local0-- }
+            }
+            Method (_PS3, 0, Serialized) { \_SB.VOTE (0x0800, Zero) }
         }
     }
 }

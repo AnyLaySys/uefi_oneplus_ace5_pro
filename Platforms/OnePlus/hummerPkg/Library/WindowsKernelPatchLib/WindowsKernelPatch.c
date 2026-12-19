@@ -53,10 +53,10 @@ ExitWindowsBootServices (
     if (EFI_ERROR (Status)) {
       return Status;
     }
-    UninstallWindowsKernelPatch ();
-    return gBS->ExitBootServices (ImageHandle, MapKey);
+    break;
   }
-  return EFI_NOT_FOUND;
+  UninstallWindowsKernelPatch ();
+  return gBS->ExitBootServices (ImageHandle, MapKey);
 }
 
 EFI_STATUS

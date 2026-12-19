@@ -21,6 +21,9 @@
   UefiBootServicesTableLib
   UefiLib
 
+[Protocols]
+  gEfiDDRGetInfoProtocolGuid
+
 [Guids]
   gUsbControllerInitGuid
   gSdCardInitGuid
