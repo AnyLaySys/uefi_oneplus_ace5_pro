@@ -18,10 +18,8 @@ STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL *mMenuGop;
 
 STATIC EFI_GUID  mLinuxBootGuid   = HUMMER_LINUX_BOOT_FILE_GUID;
 STATIC EFI_GUID  mGeneralBootGuid = HUMMER_GENERAL_BOOT_FILE_GUID;
-STATIC EFI_GUID  mInternalMenuGuid = HUMMER_INTERNAL_MENU_FILE_GUID;
 
 BOOLEAN  mModeInitialized = FALSE;
-BOOLEAN  mInternalStorageMenu = FALSE;
 
 //
 // Boot video resolution and text mode.
@@ -265,7 +263,7 @@ InitializeBootMenuData (
   }
 
   BootMenuData->PtrTokens[BootOptionCount] = HiiSetString (
-    gStringPackHandle, 0, mInternalStorageMenu ? L"Back" : L"Exit", NULL);
+    gStringPackHandle, 0, L"Exit", NULL);
   BootMenuData->ItemCount = BootOptionCount + 1;
   BootMenuData->HelpToken[0] = STRING_TOKEN (STR_BOOT_POPUP_MENU_HELP1_STRING);
   BootMenuData->HelpToken[1] = STRING_TOKEN (STR_BOOT_POPUP_MENU_HELP2_STRING);
@@ -603,11 +601,7 @@ BootFromSelectOption (
   if (SelectItem < BootOptionCount) {
     EfiBootManagerBoot (&BootOptions[SelectItem]);
   } else if (SelectItem == BootOptionCount) {
-    if (mInternalStorageMenu) {
-      gBS->Exit (gImageHandle, EFI_SUCCESS, 0, NULL);
-    } else {
-      gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
-    }
+    gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
   }
 }
 
@@ -903,27 +897,28 @@ BootMenuEntry (
   if (EFI_ERROR (Status)) {
     return Status;
   }
-  mInternalStorageMenu = LoadedImage->LoadOptionsSize == sizeof ("INTERNAL_STORAGE") &&
-    CompareMem (LoadedImage->LoadOptions, "INTERNAL_STORAGE", sizeof ("INTERNAL_STORAGE")) == 0;
 
   {
-    EFI_GUID *Files[] = {
-      mInternalStorageMenu ? &mGeneralBootGuid : &mInternalMenuGuid,
-      mInternalStorageMenu ? &mLinuxBootGuid : FixedPcdGetPtr (PcdMassStorageFile),
-      &gMsBootPolicyFileGuid, FixedPcdGetPtr (PcdUfpLoaderFile)
+    struct {
+      CHAR16   *Name;
+      EFI_GUID *File;
+      UINT8    *Data;
+      UINT32   DataSize;
+    } Entries[] = {
+      { L"General", &mGeneralBootGuid, NULL, 0 },
+      { L"EFR", &mLinuxBootGuid, NULL, 0 },
+      { L"Mass", FixedPcdGetPtr (PcdMassStorageFile), NULL, 0 },
+      { L"USB", &gMsBootPolicyFileGuid, (UINT8 *)"USB", sizeof ("USB") },
+      { L"FFU", FixedPcdGetPtr (PcdUfpLoaderFile), NULL, 0 }
     };
-    CHAR16 *Names[] = {
-      mInternalStorageMenu ? L"General" : L"Internal",
-      mInternalStorageMenu ? L"Linux" : L"Mass", L"USB", L"FFU"
-    };
-    UINTN Count = mInternalStorageMenu ? 2 : 4;
+    UINTN Count = ARRAY_SIZE (Entries);
 
     BootOption = AllocateZeroPool (Count * sizeof (*BootOption));
     if (BootOption == NULL) {
       return EFI_OUT_OF_RESOURCES;
     }
     for (BootOptionCount = 0; BootOptionCount < Count; BootOptionCount++) {
-      EfiInitializeFwVolDevicepathNode (&FileNode, Files[BootOptionCount]);
+      EfiInitializeFwVolDevicepathNode (&FileNode, Entries[BootOptionCount].File);
       DevicePath = AppendDevicePathNode (DevicePathFromHandle (LoadedImage->DeviceHandle), (EFI_DEVICE_PATH_PROTOCOL *)&FileNode);
       if (DevicePath == NULL) {
         Status = EFI_NOT_FOUND;
@@ -931,9 +926,8 @@ BootMenuEntry (
       }
       Status = EfiBootManagerInitializeLoadOption (
         &BootOption[BootOptionCount], LoadOptionNumberUnassigned, LoadOptionTypeBoot,
-        LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP, Names[BootOptionCount], DevicePath,
-        (BootOptionCount == 2) ? (UINT8 *)"USB" : NULL,
-        (BootOptionCount == 2) ? sizeof ("USB") : 0);
+        LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP, Entries[BootOptionCount].Name, DevicePath,
+        Entries[BootOptionCount].Data, Entries[BootOptionCount].DataSize);
       FreePool (DevicePath);
       if (EFI_ERROR (Status)) {
         break;

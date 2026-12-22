@@ -12,7 +12,6 @@
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
-  QcomPkg/QcomPkg.dec
   hummerPkg/hummer.dec
 
 [LibraryClasses]
@@ -29,7 +28,7 @@
   gEfiDevicePathProtocolGuid
   gEfiLoadFile2ProtocolGuid
   gEfiLoadedImageProtocolGuid
-  gEfiUsbMsdProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
 
 [Guids]
   gFdtTableGuid

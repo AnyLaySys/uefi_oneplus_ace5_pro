@@ -4,7 +4,7 @@
 #include <Library/PlatformBootOptionsLib.h>
 #include <BootOptions.h>
 
-STATIC EFI_GUID mInternalStorageMenuGuid = HUMMER_INTERNAL_MENU_FILE_GUID;
+STATIC EFI_GUID mLinuxBootGuid = HUMMER_LINUX_BOOT_FILE_GUID;
 
 VOID
 GetPlatformBootOptions (
@@ -16,8 +16,8 @@ GetPlatformBootOptions (
   if (*BootOption == NULL) {
     return;
   }
-  (*BootOption)[0].AppName = L"Internal";
-  (*BootOption)[0].AppGuid = &mInternalStorageMenuGuid;
+  (*BootOption)[0].AppName = L"EFR";
+  (*BootOption)[0].AppGuid = &mLinuxBootGuid;
   (*BootOption)[0].LoadAttribute = LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP;
   (*BootOption)[1].AppName = L"Mass";
   (*BootOption)[1].AppGuid = FixedPcdGetPtr (PcdMassStorageFile);

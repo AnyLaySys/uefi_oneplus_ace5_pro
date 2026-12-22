@@ -1,5 +1,7 @@
 #define GPU_IRQ(n) Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { n }
 
+#define TEMP_ZONE(id, label, sensor) ThermalZone (id) { Name (_STR, Unicode (label)) Name (_DEP, Package () { THRM }) Method (_TMP, 0) { Return (\_SB.THRM.sensor) } }
+
 DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 3)
 {
     Scope (\_SB)
@@ -35,6 +37,75 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 3)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 804 }
             })
         }
+
+        OperationRegion (KPDC, SystemMemory, 0x0B220000, 0x1004)
+        Field (KPDC, DWordAcc, NoLock, Preserve)
+        {
+            Offset (0x10), KBEN, 32,
+            Offset (0x114), KCFG, 32,
+            Offset (0x1000), KVER, 32
+        }
+        Name (PUSR, Zero)
+        Method (PDEN, 2, Serialized)
+        {
+            If (Arg1)
+            {
+                PUSR |= Arg0
+                KCFG = (KCFG & 0xFFFFFFF8) | 4
+                If ((KVER & 0xFFFFFF00) >= 0x30200) { KCFG |= 8 }
+                Else { KBEN |= 2 }
+            }
+            Else
+            {
+                PUSR &= ~Arg0
+                If (!PUSR)
+                {
+                    If ((KVER & 0xFFFFFF00) >= 0x30200) { KCFG &= 0xFFFFFFF7 }
+                    Else { KBEN &= 0xFFFFFFFD }
+                }
+            }
+        }
+
+        Device (THRM)
+        {
+            Name (_HID, "HMRH8750")
+            Name (_CCA, 0)
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x0C22A000, 0x00001000)
+                Memory32Fixed (ReadWrite, 0x0C22B000, 0x00001000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 805 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 806 }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, SharedAndWake) { 778 }
+            })
+            Method (_PS0, 0, Serialized) { \_SB.PDEN (2, One) }
+            Method (_PS3, 0, Serialized) { \_SB.PDEN (2, Zero) }
+            Method (TUPD, 1, Serialized)
+            {
+                If (Arg0 & 1) { Notify (\_SB.TZCP, 0x80) }
+                If (Arg0 & 2) { Notify (\_SB.TZGP, 0x80) }
+                If (Arg0 & 4) { Notify (\_SB.TZNP, 0x80) }
+                If (Arg0 & 8) { Notify (\_SB.TZDD, 0x80) }
+                If (Arg0 & 16) { Notify (\_SB.TZSK, 0x80) }
+                If (Arg0 & 32) { Notify (\_SB.TZUS, 0x80) }
+                Return (Zero)
+            }
+            OperationRegion (TSNS, 0x80, Zero, 24)
+            Field (TSNS, DWordAcc, NoLock, Preserve)
+            {
+                TCP0, 32, TGP0, 32, TNP0, 32, TDDR, 32, TSKN, 32, TUSB, 32
+            }
+        }
+
+        TEMP_ZONE (TZCP, "CPU", TCP0)
+        TEMP_ZONE (TZGP, "GPU", TGP0)
+        TEMP_ZONE (TZNP, "NPU", TNP0)
+        TEMP_ZONE (TZDD, "DDR", TDDR)
+        TEMP_ZONE (TZSK, "Skin", TSKN)
+        TEMP_ZONE (TZUS, "USB", TUSB)
+
+        Device (SKIN) { Name (_HID, "HMRS0004") Name (_DEP, Package () { THRM }) Name (_CCA, 0) }
+        Device (BTMP) { Name (_HID, "HMRS0005") Name (_DEP, Package () { THRM }) Name (_CCA, 0) }
 
         Device (DDR0)
         {
@@ -106,24 +177,8 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 3)
                 Memory32Fixed (ReadWrite, 0x0F150000, 0x00002000)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, SharedAndWake) { 778 }
             })
-            OperationRegion (KPDC, SystemMemory, 0x0B220000, 0x1004)
-            Field (KPDC, DWordAcc, NoLock, Preserve)
-            {
-                Offset (0x10), KBEN, 32,
-                Offset (0x114), KCFG, 32,
-                Offset (0x1000), KVER, 32
-            }
-            Method (_PS0, 0, Serialized)
-            {
-                KCFG = (KCFG & 0xFFFFFFF8) | 4
-                If ((KVER & 0xFFFFFF00) >= 0x30200) { KCFG |= 8 }
-                Else { KBEN |= 2 }
-            }
-            Method (_PS3, 0, Serialized)
-            {
-                If ((KVER & 0xFFFFFF00) >= 0x30200) { KCFG &= 0xFFFFFFF7 }
-                Else { KBEN &= 0xFFFFFFFD }
-            }
+            Method (_PS0, 0, Serialized) { \_SB.PDEN (One, One) }
+            Method (_PS3, 0, Serialized) { \_SB.PDEN (One, Zero) }
         }
 
         Device (WLN0)
@@ -354,15 +409,23 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 3)
             })
         }
 
-        Device (USB0)
+        Device (UCM0)
         {
-            Name (_HID, "PNP0D10")
-            Name (_UID, 0)
-            Name (_CCA, 1)
+            Name (_HID, "HMRU0001")
+            Name (_UID, Zero)
+            Name (_DEP, Package () { SPK0 })
+        }
+
+        Device (URS0)
+        {
+            Name (_HID, "HMRU8750")
+            Name (_CID, "PNP0CA1")
+            Name (_UID, Zero)
+            Name (_CCA, One)
             Name (_CRS, ResourceTemplate ()
             {
-                Memory32Fixed (ReadWrite, 0x0A600000, 0x00008000)
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 165 }
+                Memory32Fixed (ReadWrite, 0x0A600000, 0x0000D93C)
+                Memory32Fixed (ReadWrite, 0x0A6F8810, 4)
             })
 
             OperationRegion (UCLK, SystemMemory, 0x00139000, 0x90)
@@ -372,25 +435,27 @@ DefinitionBlock ("", "DSDT", 2, "ONEPLS", "HUMMER  ", 3)
                 Offset (0x18), , 31, CHLT, 1,
                 Offset (0x8C), , 31, AHLT, 1
             }
-            OperationRegion (UCOR, SystemMemory, 0x0A60C100, 0x610)
-            Field (UCOR, DWordAcc, NoLock, Preserve)
-            {
-                Offset (0x10), , 12, ROLE, 2,
-                Offset (0x604), , 31, DRUN, 1,
-                Offset (0x60C), , 22, DHLT, 1
-            }
-
             Method (_STA, 0, NotSerialized)
             {
-                If (LAnd (PWUP, LAnd (LNot (CHLT), LNot (AHLT))))
-                {
-                    If (LAnd (LNot (DRUN), DHLT)) { Return (0x0F) }
-                }
+                If (PWUP && !CHLT && !AHLT) { Return (0x0F) }
                 Return (Zero)
             }
-            Method (_INI, 0, Serialized)
+
+            Name (UIRQ, ResourceTemplate ()
             {
-                If (LEqual (_STA (), 0x0F)) { Store (One, ROLE) }
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 165 }
+            })
+            Device (USB0)
+            {
+                Name (_ADR, Zero)
+                Method (_CRS, 0, NotSerialized) { Return (UIRQ) }
+            }
+            Device (UFN0)
+            {
+                Name (_ADR, One)
+                Method (_CRS, 0, NotSerialized) { Return (UIRQ) }
+                Name (_UPC, Package () { 0xFF, 0x08, Zero, Zero })
+                Name (_PLD, Package () { Buffer (0x14) { 0x82, 0, 0, 0, 0, 0, 0, 0, 0x49, 0x01 } })
             }
         }
 

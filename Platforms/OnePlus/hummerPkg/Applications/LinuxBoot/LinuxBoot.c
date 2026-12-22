@@ -12,7 +12,7 @@
 #include <Protocol/DevicePath.h>
 #include <Protocol/LoadFile2.h>
 #include <Protocol/LoadedImage.h>
-#include <Protocol/EFIUsbMsd.h>
+#include <Protocol/GraphicsOutput.h>
 
 #include <LinuxPayload.h>
 
@@ -20,7 +20,43 @@ STATIC EFI_GUID mHummerLinuxPayloadHobGuid = HUMMER_LINUX_PAYLOAD_HOB_GUID;
 STATIC VOID *mInitrdData;
 STATIC UINTN mInitrdSize;
 STATIC EFI_HANDLE mInitrdHandle;
-STATIC CONST CHAR8 mLinuxCommandLine[] = "console=tty0 rdinit=/init acpi=off splash loglevel=8 ignore_loglevel initcall_debug log_buf_len=4M panic=0 cpuidle.off=1 clk_ignore_unused pd_ignore_unused regulator_ignore_unused pstore.backend=ramoops efi=noruntime retain_initrd ufshcd_core.use_mcq_mode=0 fw_devlink=permissive";
+STATIC CONST CHAR8 mLinuxConsole[] = "console=tty0 loglevel=8 ignore_loglevel initcall_debug";
+STATIC CONST CHAR8 mRecConsole[] = "quiet loglevel=0 console=null vt.global_cursor_default=0";
+STATIC CONST CHAR8 mLinuxCommandLine[] = "rdinit=/init acpi=off splash log_buf_len=4M panic=0 cpuidle.off=1 clk_ignore_unused pd_ignore_unused regulator_ignore_unused pstore.backend=ramoops efi=noruntime retain_initrd ufshcd_core.use_mcq_mode=0 fw_devlink=permissive";
+
+STATIC
+BOOLEAN
+ShowRecovery (
+  IN CONST HUMMER_LINUX_PAYLOAD_HEADER *Header
+  )
+{
+  EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Title;
+  UINTN Width;
+  UINTN Height;
+  UINTN X;
+  UINTN Y;
+
+  if (Header->HeaderSize < sizeof (*Header) + 320 * 160 * sizeof (*Title) ||
+      Header->Reserved[0] != SIGNATURE_32 ('E', 'F', 'R', '1')) {
+    return FALSE;
+  }
+  if (EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop)) ||
+      Gop->Mode == NULL || Gop->Mode->Info == NULL) {
+    return TRUE;
+  }
+  Width = Gop->Mode->Info->HorizontalResolution;
+  Height = Gop->Mode->Info->VerticalResolution;
+  if (Width < 320 || Height < 160) {
+    return TRUE;
+  }
+  X = (Width - 320) / 2;
+  Y = (Height - 160) / 2;
+  Title = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)(Header + 1);
+  Gop->Blt (Gop, Title, EfiBltVideoFill, 0, 0, 0, 0, Width, Height, 0);
+  Gop->Blt (Gop, Title, EfiBltBufferToVideo, 0, 0, X, Y, 320, 160, 0);
+  return TRUE;
+}
 
 #pragma pack(1)
 typedef struct {
@@ -70,23 +106,6 @@ LoadInitrd (
 }
 
 STATIC EFI_LOAD_FILE2_PROTOCOL mLoadFile2 = { LoadInitrd };
-
-STATIC
-EFI_STATUS
-StopMassStorage (
-  VOID
-  )
-{
-  EFI_STATUS Status;
-  EFI_USB_MSD_PROTOCOL *Msd;
-
-  Msd = NULL;
-  Status = gBS->LocateProtocol (&gEfiUsbMsdProtocolGuid, NULL, (VOID **)&Msd);
-  if (EFI_ERROR (Status) || (Msd == NULL) || (Msd->StopDevice == NULL)) {
-    return EFI_SUCCESS;
-  }
-  return Msd->StopDevice (Msd);
-}
 
 STATIC
 EFI_STATUS
@@ -286,11 +305,8 @@ LinuxBootEntry (
   UINTN DtbPages;
   VOID *PreviousDtb;
   CHAR8 BootArgs[1024];
+  BOOLEAN Recovery;
 
-  Status = StopMassStorage ();
-  if (EFI_ERROR (Status)) {
-    Print (L"Mass Storage stop failed: %r\n", Status);
-  }
   Status = GetPayload (&Payload);
   if (EFI_ERROR (Status)) {
     Print (L"PAYLOAD HOB %r\n", Status);
@@ -305,11 +321,15 @@ LinuxBootEntry (
   Image = Source + Payload->ImageOffset;
   DtbSource = Source + Payload->DtbOffset;
   Initrd = Source + Payload->InitrdOffset;
-  Print (L"Starting Linux (%a)...\n", Payload->BuildId);
+  Recovery = ShowRecovery ((CONST HUMMER_LINUX_PAYLOAD_HEADER *)Source);
+  if (!Recovery) {
+    Print (L"Starting Linux (%a)...\n", Payload->BuildId);
+  }
   AsciiSPrint (
     BootArgs,
     sizeof (BootArgs),
-    "%a hummer.build_id=%a",
+    "%a %a hummer.build_id=%a",
+    Recovery ? mRecConsole : mLinuxConsole,
     mLinuxCommandLine,
     Payload->BuildId
     );

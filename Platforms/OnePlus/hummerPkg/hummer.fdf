@@ -49,7 +49,6 @@ READ_LOCK_STATUS   = TRUE
   INF QcomPkg/Drivers/IortDtDxe/IortDtDxe.inf
 
   INF hummerPkg/Applications/MassStorage/MassStorage.inf
-  INF hummerPkg/Applications/InternalStorageMenu/InternalStorageMenu.inf
   INF hummerPkg/Applications/LinuxBoot/LinuxBoot.inf
   INF hummerPkg/Applications/WindowsBoot/WindowsBoot.inf
 

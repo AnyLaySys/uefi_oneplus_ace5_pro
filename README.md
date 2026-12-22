@@ -9,7 +9,7 @@ Install build dependencies, then build the firmware and Android boot image:
 python3 build_uefi.py -d hummer -r RELEASE
 ```
 
-The output is `hummer.img`. The firmware keeps Linux, Windows and mass-storage boot paths. The matching device firmware files are required under `Binaries/hummer`.
+The output is `hummer.img`. The Boot Menu lists General, EFR, Mass, USB, FFU and Exit. General starts Windows. EFR starts the embedded Linux payload, including REC when packaged with `build.py -ow`. The matching device firmware files are required under `Binaries/hummer`.
 
 ## Windows ADSP firmware and quiet boot
 

@@ -67,7 +67,6 @@
       *_CLANGPDB_AARCH64_CC_FLAGS = -DHUMMER_GIC_MASK_UNHANDLED
   }
   hummerPkg/Applications/MassStorage/MassStorage.inf
-  hummerPkg/Applications/InternalStorageMenu/InternalStorageMenu.inf
   hummerPkg/Applications/LinuxBoot/LinuxBoot.inf
   hummerPkg/Applications/WindowsBoot/WindowsBoot.inf
   hummerPkg/AcpiTables/AcpiTables.inf
