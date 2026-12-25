@@ -8,6 +8,7 @@
 #include <Library/HobLib.h>
 #include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/MsBootOptionsLib.h>
 #include <Library/MsBootPolicyLib.h>
 #include <Library/UefiApplicationEntryPoint.h>
 #include <Library/UefiBootManagerLib.h>
@@ -17,13 +18,50 @@
 #include <Protocol/EFIUsbMsd.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/UsbFunctionIo.h>
+#include <Protocol/PartitionInfo.h>
 #include <Protocol/SimpleFileSystem.h>
-#include <Protocol/PreservedBootLogo.h>
+#include <Protocol/BootLogo2.h>
+#include <Library/BmpSupportLib.h>
+#include <Library/DxeServicesLib.h>
 #include <LinuxPayload.h>
 #include "Pcie0.h"
 
 STATIC EFI_GUID mPayloadGuid = HUMMER_LINUX_PAYLOAD_HOB_GUID;
 VOID HummerUpdateCpuSmbios (EFI_HANDLE ImageHandle);
+
+STATIC VOID
+ShowLogo (VOID)
+{
+  EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop;
+  EDKII_BOOT_LOGO2_PROTOCOL *Logo;
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL Black = {0};
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL *Pixels = NULL;
+  VOID *Bmp;
+  UINTN Size, Width, Height, X, Y;
+  EFI_STATUS Status;
+
+  if (EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop)) ||
+      EFI_ERROR (GetSectionFromAnyFv (&gAlsLogoGuid, EFI_SECTION_RAW, 0, &Bmp, &Size))) {
+    return;
+  }
+  Status = TranslateBmpToGopBlt (Bmp, Size, &Pixels, &Size, &Height, &Width);
+  FreePool (Bmp);
+  if (EFI_ERROR (Status)) {
+    return;
+  }
+  X = Gop->Mode->Info->HorizontalResolution;
+  Y = Gop->Mode->Info->VerticalResolution;
+  if (Width <= X * 2 / 5 && Height <= Y * 2 / 5) {
+    Gop->Blt (Gop, &Black, EfiBltVideoFill, 0, 0, 0, 0, X, Y, 0);
+    X = (X - Width) / 2;
+    Y = (Y * 382 + 500) / 1000 - Height / 2;
+    if (!EFI_ERROR (Gop->Blt (Gop, Pixels, EfiBltBufferToVideo, 0, 0, X, Y, Width, Height, 0)) &&
+        !EFI_ERROR (gBS->LocateProtocol (&gEdkiiBootLogo2ProtocolGuid, NULL, (VOID **)&Logo))) {
+      Logo->SetBootLogo (Logo, Pixels, X, Y, Width, Height);
+    }
+  }
+  FreePool (Pixels);
+}
 
 STATIC
 EFI_STATUS
@@ -37,7 +75,6 @@ BootWindows (
   EFI_STATUS Status;
   EFI_DEVICE_PATH_PROTOCOL *Path;
   EFI_HANDLE Child;
-  EFI_PRESERVED_BOOT_LOGO_PROTOCOL *Logo;
 
   Path = FileDevicePath (FileSystemHandle, L"\\EFI\\BOOT\\BOOTAA64.EFI");
   if (Path == NULL) {
@@ -63,9 +100,7 @@ BootWindows (
     Status = InstallWindowsKernelPatch ();
     if (!EFI_ERROR (Status)) {
       HummerUpdateCpuSmbios (ImageHandle);
-      if (!EFI_ERROR (gBS->LocateProtocol (&gPreservedBootLogoProtocolGuid, NULL, (VOID **)&Logo))) {
-        Logo->Restore ();
-      }
+      ShowLogo ();
       Status = gBS->StartImage (Child, NULL, NULL);
     }
     UninstallWindowsKernelPatch ();
@@ -189,6 +224,29 @@ done:
   return Status;
 }
 
+STATIC BOOLEAN
+ConsumeEfrRequest (EFI_HANDLE Handle)
+{
+  EFI_PARTITION_INFO_PROTOCOL *Partition;
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
+  EFI_FILE_PROTOCOL *Root, *Marker;
+  EFI_STATUS Status;
+
+  if (EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiPartitionInfoProtocolGuid, (VOID **)&Partition)) ||
+      !Partition->System ||
+      EFI_ERROR (gBS->HandleProtocol (Handle, &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) ||
+      EFI_ERROR (Fs->OpenVolume (Fs, &Root))) {
+    return FALSE;
+  }
+  Status = Root->Open (Root, &Marker, L"EFR.once", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
+  Root->Close (Root);
+  if (EFI_ERROR (Status)) {
+    return FALSE;
+  }
+  Marker->Delete (Marker);
+  return TRUE;
+}
+
 EFI_STATUS
 EFIAPI
 WindowsBootEntry (
@@ -254,6 +312,16 @@ WindowsBootEntry (
     DevicePath = DevicePathFromHandle (Handles[Index]);
     if (DevicePath == NULL || MsBootPolicyLibIsDevicePathUsb (DevicePath)) {
       continue;
+    }
+    if (ConsumeEfrRequest (Handles[Index])) {
+      EFI_BOOT_MANAGER_LOAD_OPTION Option;
+      Status = MsBootOptionsLibGetDefaultBootApp (&Option, NULL);
+      if (!EFI_ERROR (Status)) {
+        EfiBootManagerBoot (&Option);
+        Status = Option.Status;
+        EfiBootManagerFreeLoadOption (&Option);
+      }
+      break;
     }
     Status = BootWindows (ImageHandle, Handles[Index], Handles, Count);
     if (!EFI_ERROR (Status)) {

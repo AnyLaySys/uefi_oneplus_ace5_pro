@@ -20,15 +20,9 @@
   BUILD_TARGETS                  = RELEASE|DEBUG
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = hummerPkg/hummer.fdf
-  USE_CUSTOM_DISPLAY_DRIVER      = 0
-
-  SOC_TYPE                       = 0
-
 !include PakalaPkg/PakalaPkg.dsc.inc
 
 [PcdsFixedAtBuild]
-  gQcomPkgTokenSpaceGuid.PcdMassStorageFile|{ 0x35, 0x1F, 0xC9, 0x72, 0x94, 0x18, 0x2C, 0x4E, 0x84, 0x76, 0x66, 0xC7, 0x27, 0x51, 0x48, 0xD5 }
-
   gArmTokenSpaceGuid.PcdSystemMemoryBase|0x80000000
 
   gArmPlatformTokenSpaceGuid.PcdCPUCoresStackBase|0xA760D000

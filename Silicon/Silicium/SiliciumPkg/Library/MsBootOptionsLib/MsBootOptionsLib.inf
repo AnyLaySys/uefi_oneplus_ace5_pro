@@ -9,7 +9,7 @@
   FILE_GUID                      = F18D4FC6-F2FF-4F91-BBF9-9DA16072B1E3
   MODULE_TYPE                    = DXE_DRIVER
   VERSION_STRING                 = 1.0
-  LIBRARY_CLASS                  = MsBootOptionsLib|DXE_DRIVER
+  LIBRARY_CLASS                  = MsBootOptionsLib|DXE_DRIVER UEFI_APPLICATION
 
 [Sources]
   MsBootOptionsLib.c
@@ -20,7 +20,6 @@
   MdeModulePkg/MdeModulePkg.dec
   SiliciumPkg/SiliciumPkg.dec
   hummerPkg/hummer.dec
-  QcomPkg/QcomPkg.dec
 
 [LibraryClasses]
   BaseLib
@@ -40,7 +39,6 @@
 
 [FixedPcd]
   gSiliciumPkgTokenSpaceGuid.PcdUfpLoaderFile
-  gQcomPkgTokenSpaceGuid.PcdMassStorageFile
 
 [Pcd]
   gEfiMdeModulePkgTokenSpaceGuid.PcdBootManagerMenuFile

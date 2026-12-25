@@ -9,7 +9,7 @@ Install build dependencies, then build the firmware and Android boot image:
 python3 build_uefi.py -d hummer -r RELEASE
 ```
 
-The output is `hummer.img`. The Boot Menu lists General, EFR, Mass, USB, FFU and Exit. General starts Windows. EFR starts the embedded Linux payload, including REC when packaged with `build.py -ow`. The matching device firmware files are required under `Binaries/hummer`.
+The output is `hummer.img`. The Boot Menu lists General, EFR, Mass, USB, FFU and Exit. General starts Windows unless the internal ESP contains EFR.once. WindowsBoot deletes this marker before starting EFR. EFR starts the embedded Linux payload, including REC when packaged with `build.py -ow`. The matching device firmware files are required under `Binaries/hummer`.
 
 ## Windows ADSP firmware and quiet boot
 
@@ -32,11 +32,11 @@ python3 build.py -nr
 
 The second command packages the already-built UEFI. Running only `build.py -nr` does not compile changed UEFI source.
 
-When no boot option succeeds, the firmware enters Mass Storage. Exiting Mass Storage returns to Boot Menu; the volume-down shortcut still opens Boot Menu directly.
+When no boot option succeeds, the firmware starts EFR. Hold volume down to open Boot Menu and select Mass for USB mass storage.
 
 WindowsBoot connects internal storage controllers, loads the Windows EFI image once, then initializes PCIe and firmware. Missing boot files skip hardware initialization. GPU and CDSP share one ACPI table handle, and successful firmware starts are reused within the same UEFI session. SYSTEM hive queries use a 1 KB read cache with transaction-log recovery. Firmware boot options use direct device paths without reading and decompressing application images during registration.
 
-WindowsBoot preserves the splash image already displayed by the Android bootloader. SimpleFbDxe saves the framebuffer before registering the console, and WindowsBoot restores that screen before starting the EFI loader and publishes its visible image through BGRT. The screen copy lives in RAM; no splash bitmap is embedded in the firmware. If the incoming framebuffer is black, Windows keeps its default boot logo. The behavior still needs verification on the phone.
+WindowsBoot displays the 452 × 90 AnyLaySys wordmark in Google Sans Flex (weight 450, optical size 48, width 100, roundness 0, slant 0) on black. Its center is at 50% of screen width and 38.2% of screen height. WindowsBoot publishes the same bitmap and coordinates through BGRT.
 
 ## Windows sensors
 

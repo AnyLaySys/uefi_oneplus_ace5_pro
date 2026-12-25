@@ -460,9 +460,7 @@
   # Graphics
   #
   MdeModulePkg/Universal/Console/GraphicsConsoleDxe/GraphicsConsoleDxe.inf
-!if $(USE_CUSTOM_DISPLAY_DRIVER) == 0
   SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
-!endif
 
   #
   # BDS

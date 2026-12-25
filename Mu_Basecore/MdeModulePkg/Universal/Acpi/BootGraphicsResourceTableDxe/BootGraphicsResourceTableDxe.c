@@ -14,7 +14,6 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/BootLogo.h>
 #include <Protocol/BootLogo2.h>
-#include <Protocol/PreservedBootLogo.h>
 
 #include <Guid/EventGroup.h>
 
@@ -121,6 +120,8 @@ GetBootLogo2 (
 //
 // Boot Logo Protocol Handle
 //
+VOID EFIAPI BgrtReadyToBootEventNotify (IN EFI_EVENT Event, IN VOID *Context);
+
 EFI_HANDLE  mBootLogoHandle = NULL;
 
 //
@@ -310,11 +311,6 @@ SetBootLogo2 (
   }
 
   //
-  // Update state
-  //
-  mAcpiBgrtBufferChanged = TRUE;
-
-  //
   // Free old logo buffer
   //
   if (mLogoBltBuffer != NULL) {
@@ -330,11 +326,13 @@ SetBootLogo2 (
     return EFI_OUT_OF_RESOURCES;
   }
 
+  mAcpiBgrtBufferChanged = TRUE;
   mLogoDestX   = DestinationX;
   mLogoDestY   = DestinationY;
   mLogoWidth   = Width;
   mLogoHeight  = Height;
   mIsLogoValid = TRUE;
+  BgrtReadyToBootEventNotify (NULL, NULL);
 
   return EFI_SUCCESS;
 }
@@ -422,36 +420,27 @@ BgrtReadyToBootEventNotify (
 {
   EFI_STATUS                        Status;
   EFI_ACPI_TABLE_PROTOCOL           *AcpiTableProtocol;
-  EFI_PRESERVED_BOOT_LOGO_PROTOCOL   *Preserved;
   VOID                              *ImageBuffer;
   UINT32                            BmpSize;
-  BOOLEAN                           NewImage;
 
   Status = gBS->LocateProtocol (&gEfiAcpiTableProtocolGuid, NULL, (VOID **)&AcpiTableProtocol);
   if (EFI_ERROR (Status)) {
     return;
   }
 
-  Status = gBS->LocateProtocol (&gPreservedBootLogoProtocolGuid, NULL, (VOID **)&Preserved);
-  if (EFI_ERROR (Status) || (Preserved->BltBuffer == NULL)) {
-    Preserved = NULL;
-  }
-
-  NewImage = (Preserved != NULL) || mAcpiBgrtBufferChanged;
-  if ((!NewImage && !mAcpiBgrtStatusChanged && mAcpiBgrtInstalled) ||
-      (!NewImage && (mBootGraphicsResourceTableTemplate.ImageAddress == 0)))
+  if ((!mAcpiBgrtBufferChanged && !mAcpiBgrtStatusChanged && mAcpiBgrtInstalled) ||
+      (!mAcpiBgrtBufferChanged && (mBootGraphicsResourceTableTemplate.ImageAddress == 0)))
   {
     return;
   }
 
   // Convert before retiring the current image so failures preserve it.
   ImageBuffer = NULL;
-  if (NewImage) {
-    Status = TranslateGopBltToBmpWithStride (
-               Preserved != NULL ? Preserved->BltBuffer : mLogoBltBuffer,
-               Preserved != NULL ? Preserved->Height : (UINT32)mLogoHeight,
-               Preserved != NULL ? Preserved->Width : (UINT32)mLogoWidth,
-               Preserved != NULL ? Preserved->Stride : (UINT32)mLogoWidth,
+  if (mAcpiBgrtBufferChanged) {
+    Status = TranslateGopBltToBmp (
+               mLogoBltBuffer,
+               (UINT32)mLogoHeight,
+               (UINT32)mLogoWidth,
                &ImageBuffer,
                &BmpSize
                );
@@ -471,22 +460,13 @@ BgrtReadyToBootEventNotify (
     mAcpiBgrtInstalled = FALSE;
   }
 
-  if (NewImage) {
+  if (mAcpiBgrtBufferChanged) {
     if (mBootGraphicsResourceTableTemplate.ImageAddress != 0) {
       FreePool ((VOID *)(UINTN)mBootGraphicsResourceTableTemplate.ImageAddress);
     }
     mBootGraphicsResourceTableTemplate.ImageAddress = (UINT64)(UINTN)ImageBuffer;
-    mBootGraphicsResourceTableTemplate.ImageOffsetX = Preserved != NULL ? Preserved->X : (UINT32)mLogoDestX;
-    mBootGraphicsResourceTableTemplate.ImageOffsetY = Preserved != NULL ? Preserved->Y : (UINT32)mLogoDestY;
-    if (mLogoBltBuffer != NULL) {
-      FreePool (mLogoBltBuffer);
-      mLogoBltBuffer = NULL;
-    }
-    if (Preserved != NULL) {
-      mIsLogoValid = TRUE;
-      // Consume the update without freeing the borrowed full-screen snapshot.
-      Preserved->BltBuffer = NULL;
-    }
+    mBootGraphicsResourceTableTemplate.ImageOffsetX = (UINT32)mLogoDestX;
+    mBootGraphicsResourceTableTemplate.ImageOffsetY = (UINT32)mLogoDestY;
     mAcpiBgrtBufferChanged = FALSE;
   }
 
@@ -533,7 +513,6 @@ BootGraphicsDxeEntryPoint (
 {
   EFI_STATUS                   Status;
   EFI_ACPI_DESCRIPTION_HEADER  *Header;
-  EFI_PRESERVED_BOOT_LOGO_PROTOCOL *Preserved;
 
   //
   // Update Header fields of Boot Graphics Resource Table from PCDs
@@ -575,9 +554,5 @@ BootGraphicsDxeEntryPoint (
                   &mBootGraphicsReadyToBootEvent
                   );
   ASSERT_EFI_ERROR (Status);
-  if (!EFI_ERROR (gBS->LocateProtocol (&gPreservedBootLogoProtocolGuid, NULL, (VOID **)&Preserved))) {
-    Preserved->Update = BgrtReadyToBootEventNotify;
-  }
-
   return Status;
 }

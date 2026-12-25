@@ -14,6 +14,7 @@
 #include <Protocol/LoadedImage.h>
 #include <BootOptions.h>
 
+STATIC EFI_GUID mLinuxBootGuid = HUMMER_LINUX_BOOT_FILE_GUID;
 STATIC EFI_GUID mGeneralBootGuid = HUMMER_GENERAL_BOOT_FILE_GUID;
 
 STATIC EFI_STATUS
@@ -48,7 +49,7 @@ MsBootOptionsLibGetDefaultBootApp (
   IN CHAR8 *Parameter)
 {
   return CreateFvBootOption (
-    FixedPcdGetPtr (PcdMassStorageFile), L"Mass Storage", LoadOption,
+    &mLinuxBootGuid, L"EFR", LoadOption,
     LOAD_OPTION_ACTIVE | LOAD_OPTION_CATEGORY_APP,
     (UINT8 *)Parameter, Parameter == NULL ? 0 : (UINT32)AsciiStrSize (Parameter));
 }

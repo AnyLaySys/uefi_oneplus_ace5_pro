@@ -29,10 +29,13 @@
   CacheMaintenanceLib
   IoLib
   DevicePathLib
+  BmpSupportLib
+  DxeServicesLib
   DxeServicesTableLib
   FdtLib
   HobLib
   MemoryAllocationLib
+  MsBootOptionsLib
   MsBootPolicyLib
   PrintLib
   UefiApplicationEntryPoint
@@ -43,16 +46,19 @@
 
 [Protocols]
   gEfiAcpiSdtProtocolGuid
-  gPreservedBootLogoProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
+  gEdkiiBootLogo2ProtocolGuid
   gEfiClockProtocolGuid
   gEfiSmbiosProtocolGuid
   gEfiBlockIoProtocolGuid
+  gEfiPartitionInfoProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
   gEfiUsbMsdProtocolGuid
   gEfiUsbfnIoProtocolGuid
   gQcomScmProtocolGuid
 
 [Guids]
+  gAlsLogoGuid
   gUsbControllerInitGuid
   gFdtTableGuid
   gEfiFileInfoGuid

@@ -34,7 +34,6 @@
 [Protocols]
   gEfiGraphicsOutputProtocolGuid
   gEfiDevicePathProtocolGuid
-  gPreservedBootLogoProtocolGuid
 
 [Depex]
   TRUE

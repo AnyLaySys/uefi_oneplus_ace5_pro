@@ -26,7 +26,7 @@
 
 [BuildOptions]
   # ARM Version Incorrect?
-  *_*_AARCH64_CC_FLAGS = -march=armv8-a+crypto+rcpc -DSOC_TYPE=$(SOC_TYPE)
+  *_*_AARCH64_CC_FLAGS = -march=armv8-a+crypto+rcpc
 
 [PcdsFixedAtBuild]
   #
@@ -38,11 +38,7 @@
   #
   # CPU
   #
-!if $(SOC_TYPE) == 1
-  gArmPlatformTokenSpaceGuid.PcdCoreCount|7
-!else
   gArmPlatformTokenSpaceGuid.PcdCoreCount|8
-!endif
   gArmPlatformTokenSpaceGuid.PcdClusterCount|2
 
   #
@@ -54,17 +50,8 @@
   #
   # SMBIOS
   #
-!if ($(SOC_TYPE) == 0 || $(SOC_TYPE) == 1)
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosProcessorModel|"Qualcomm Snapdragon 8 Elite"
-!if $(SOC_TYPE) == 0
   gSiliciumPkgTokenSpaceGuid.PcdSmbiosProcessorPartNumber|"SM8750-AB"
-!elseif $(SOC_TYPE) == 1
-  gSiliciumPkgTokenSpaceGuid.PcdSmbiosProcessorPartNumber|"SM8750-3-AB"
-!endif
-!elseif $(SOC_TYPE) == 2
-  gSiliciumPkgTokenSpaceGuid.PcdSmbiosProcessorModel|"Snapdragon (TM) 8 Elite @ 4.47 GHz"
-  gSiliciumPkgTokenSpaceGuid.PcdSmbiosProcessorPartNumber|"SM8750-AC"
-!endif
 
 [LibraryClasses]
   #
